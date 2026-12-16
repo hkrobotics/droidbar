@@ -61,7 +61,7 @@ Per Device: serial (absent for a Pending Device), nickname, last IP, Kind overri
 - Per-Device overrides, shown as checkmark items and saved: resolution cap, audio (default off: `--no-audio`), always on top (default on), screen off, stay awake.
 - Clicking a Device row: not Connected, connect and then mirror; Connected, mirror; Mirroring, bring its window to the front.
 - Mirror All starts every Connected Device's default Profile; Stop All Mirroring ends every session.
-- If scrcpy exits with an error (not closed by the user), reconnect and restart it, up to 3 tries (stage 3).
+- If scrcpy exits with an error (not closed by the user), reconnect and restart it, up to 3 tries (stage 3; the rule is under Stage 3).
 - Quitting droidbar leaves scrcpy windows and adb connections alone. On launch, running scrcpy processes are found and shown as Mirroring.
 
 ## Menu
@@ -82,9 +82,9 @@ Shared Port Reverses ▸   Settings…   Quit
 ```
 
 - Devices: Connected first, then most recently used.
-- Device submenu: Connect/Disconnect, Mirror with ▸ each Profile (default marked), the override checkmarks, Pinned Port, Auto-connect, Port Reverses, Custom Commands, Rename…, Pair…, Forget. Pair… is always listed (so a status change keeps the menu's shape) and enabled while the Device is not Connected.
+- Device submenu: Connect/Disconnect, Screenshot to Clipboard, Stop Mirroring, Mirror with ▸ each Profile (default marked), Record (Stop Recording while recording), the override checkmarks, Pinned Port, Auto-connect, Port Reverses, Custom Commands, Rename…, Pair…, Forget. Pair… is always listed (so a status change keeps the menu's shape) and enabled while the Device is not Connected.
 - The menu is built from a snapshot and refreshed when it opens. Slow work (connect, Scan) runs off the main thread and updates the open menu in place; do not rebuild when nothing changed, because rebuilding closes open submenus.
-- Menu-bar icon: outlined when no Device is Connected, filled when one is, with a small dot while anything is Mirroring. SF Symbols, template image.
+- Menu-bar icon: outlined when no Device is Connected, filled when one is, with a small dot while anything is Mirroring. Template images `MenuBarIdle`, `MenuBarConnected`, `MenuBarMirroring` from the asset catalog in `design/icon/Assets.xcassets` (which also holds `AppIcon`); SF Symbols stand in if one fails to load. A checkmark replaces the icon for 1.5 s after a Custom Command, screenshot or APK install succeeds.
 
 ## Stage 2
 
@@ -97,11 +97,20 @@ Shared Port Reverses ▸   Settings…   Quit
 
 ## Stage 3
 
-- Global hotkeys: open the menu (default ⌥⇧E), and mirror the most recently used Device (unset by default).
-- Launch at login.
-- Settings window: tool paths, Profiles, Port Reverses, hotkeys, launch at login, "Reveal config file".
-- Auto-restart of Mirroring after an error.
-- Screenshot to clipboard (`adb exec-out screencap -p`), Record as a menu action, install an APK by dropping it on the icon.
+- Global hotkeys (`KeyboardShortcuts`): "Open menu" (default ⌥⇧E) pops up the status item's menu; "Mirror most recently used Device" (unset by default) mirrors the Known Device with the latest last-used time, or brings its window forward. Hotkeys and launch at login (`LaunchAtLogin-Modern`) live in macOS preferences, not the config file (ADR 1).
+- Settings window (SwiftUI, created on first use like the Pair window; "Settings…", ⌘, replaces "Open Config File"):
+  - General: launch at login, the two hotkey recorders, recordings folder (open panel), Reveal Config File, Open Config File.
+  - Tools: the path in use for adb, scrcpy and emulator, an override field each (written to `tools`; empty removes it), the install hint when missing.
+  - Profiles: list, add, rename (Devices that use it follow), delete (Devices that used it fall back to their Kind's default), options edited one per line, so a value may contain spaces.
+  - Port Reverses: the shared list, add and remove (applied at once).
+  - Custom Commands: list, add, edit name, command and target, delete.
+  - Every edit re-reads the file, applies the change and saves it; an invalid edit (empty or duplicate name, no options) changes nothing and says why. While the file has a problem the window shows it and disables editing.
+- Auto-restart of Mirroring. Observed with scrcpy 5.1: SIGTERM (Stop Mirroring) and closing the window exit 0; the Device going away exits 2; failing to start exits 1. The rule (`MirrorRestartPolicy`): a session droidbar started that exits with a failure (any non-zero status except death by SIGTERM, SIGINT, SIGKILL or SIGHUP, which mean someone stopped it) and was not stopped with Stop Mirroring is restarted with the same Profile after 1, 2, then 4 s, reconnecting first if needed; after 3 failed tries it gives up, shows a message and a notification. A session that ran 30 s resets the count. A start that cannot happen (Device gone) counts as a failed try. Recordings are never restarted, so a recording is never silently split into several files. Sessions found running at launch have no known exit status and are not restarted.
+- Stop Mirroring and Stop Recording send SIGTERM. scrcpy handles it like closing the window and finalizes a recording, but only once its event loop wakes: at once while the screen changes, up to tens of seconds on an idle screen. Meanwhile the row says "Stopping…" or "Finishing Recording…". Spawned tools get default signal dispositions and an empty signal mask, so an ignored SIGTERM is never inherited.
+- Screenshot to Clipboard (Device and running emulator submenus): `adb -s <addr> exec-out screencap -p`, read byte for byte, checked for the PNG signature, put on the pasteboard as PNG; checkmark on success, notification on failure.
+- Record (Device and running emulator submenus): mirrors with the default Profile (emulators: Balanced) plus `--record=<recordings folder>/<name>-<yyyyMMdd-HHmmss>.mp4`, creating the folder. The row reads "Stop Recording" while it runs. When scrcpy exits the file is revealed in Finder; a non-zero exit adds a notification that the file may be incomplete. Mirroring with the "Record" Profile is also tracked as a recording.
+- Install APK by dropping `.apk` files on the status item: one Connected Device or running emulator installs there (`adb -s <addr> install -r <path>`, 180 s timeout); several show a small menu to pick; none shows a notification. Success flashes the checkmark; failure notifies with the tail of adb's output.
+- Departure: running emulators also get Mirror and Stop Mirroring (besides Record and Screenshot), through the same session code as Devices, so recording and the restart rule can be checked against an emulator.
 
 ## Stage 4 (not scheduled)
 
@@ -116,3 +125,7 @@ The app binary accepts `--dump-state`: it loads the config, resolves tools, quer
 - `boot-simulator <udid>`, `shutdown-simulator <udid>`
 - `start-emulator <avd>` (returns once adb sees it, after applying the shared Port Reverses), `stop-emulator <avd>`
 - `run-command <index> device|emulator|simulator <id>`: runs the Custom Command at that index in the config file
+- `screenshot device|emulator <id> <output.png>`: takes a screenshot through the menu's code and writes the PNG to a file instead of the clipboard
+- `record device|emulator <id> <seconds>`: starts a recording, stops it after `<seconds>` with Stop Recording's SIGTERM, waits for scrcpy to exit and prints the file; fails if the file is missing or scrcpy did not exit with 0
+- `mirror device|emulator <id> <seconds>`: mirrors for `<seconds>`, printing each scrcpy start and exit with its status and the restart decision (kill scrcpy or the device meanwhile to watch the restart rule), then stops and waits for the exit
+- `install-apk <path.apk> [<adb serial>]`: installs on the only Connected Device or running emulator, or on the one named
