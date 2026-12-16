@@ -10,6 +10,7 @@ final class StatusController {
     private var snapshot = Snapshot.empty
     private var observers: SystemObservers?
     private let pairWindow: PairWindowController
+    private let settingsWindow: SettingsWindowController
     private let notifier = Notifier()
     private var dropTarget: StatusDropTarget?
     /// Counts checkmark flashes so only the latest one resets the icon.
@@ -20,6 +21,7 @@ final class StatusController {
         let manager = DeviceManager(configFile: configFile, environment: .init(logDirectory: AppDelegate.logDirectory))
         self.manager = manager
         pairWindow = PairWindowController { request, id in await manager.pair(request, deviceID: id) }
+        settingsWindow = SettingsWindowController(manager: manager)
 
         statusItem.menu = menu
         StatusIcon.logAssetStatus()
@@ -46,6 +48,9 @@ final class StatusController {
             await manager.start()
         }
 
+        Hotkeys.register(openMenu: { [weak self] in self?.openMenu() },
+                         mirrorMostRecent: { [weak self] in self?.mirrorMostRecent() })
+
         observers = SystemObservers { [weak self] reason in
             Logger.app.info("\(reason, privacy: .public): Auto-connect")
             guard let manager = self?.manager else { return }
@@ -59,6 +64,7 @@ final class StatusController {
         if !isFlashing { updateIcon() }
         menu.apply(MenuBuilder.build(snapshot))
         dropTarget?.attach(to: statusItem.button)
+        settingsWindow.update(tools: snapshot.tools)
     }
 
     private func handle(_ event: ManagerEvent) {
@@ -86,6 +92,13 @@ final class StatusController {
     /// Opens the status item's menu, as if it had been clicked (the "open menu" hotkey).
     func openMenu() {
         statusItem.button?.performClick(nil)
+    }
+
+    /// The "mirror most recently used Device" hotkey: mirror it, or bring its window forward.
+    private func mirrorMostRecent() {
+        Task { [manager] in
+            if let pid = await manager.mirrorMostRecentlyUsed() { bringToFront(pid: pid) }
+        }
     }
 
     /// Shows a checkmark on the icon for a moment: one delayed reset, no repeating timer.
@@ -134,7 +147,7 @@ final class StatusController {
         case .stopAllMirroring: Task { await manager.stopAllMirroring() }
         case .addDeviceByIP: addDeviceByIP()
         case .scanNetwork: Task { await manager.scanNetwork() }
-        case .openSettings: openConfigFile()
+        case .openSettings: settingsWindow.show(tools: snapshot.tools)
         case .quit: NSApp.terminate(nil)
         case let .pair(id): showPair(id)
         case let .startEmulator(name, mode):
@@ -300,13 +313,6 @@ final class StatusController {
         NSApp.activate()
         guard alert.runModal() == .alertFirstButtonReturn else { return }
         Task { [manager] in await manager.forget(id) }
-    }
-
-    private func openConfigFile() {
-        let url = URL(fileURLWithPath: snapshot.configPath)
-        if !NSWorkspace.shared.open(url) {
-            NSWorkspace.shared.activateFileViewerSelecting([url])
-        }
     }
 
     // MARK: Dialogs

@@ -7,6 +7,12 @@ options:
 packages:
   DroidbarCore:
     path: Core
+  KeyboardShortcuts:
+    url: https://github.com/sindresorhus/KeyboardShortcuts
+    from: 3.1.0
+  LaunchAtLogin:
+    url: https://github.com/sindresorhus/LaunchAtLogin-Modern
+    from: 1.1.0
 settings:
   base:
     SWIFT_VERSION: "6.0"
@@ -20,6 +26,9 @@ targets:
       - path: design/icon/Assets.xcassets
     dependencies:
       - package: DroidbarCore
+      - package: KeyboardShortcuts
+      - package: LaunchAtLogin
+        product: LaunchAtLogin
     info:
       path: App/Info.plist
       properties:
