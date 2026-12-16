@@ -78,20 +78,22 @@ Virtual Devices
 Mirror All        Stop All Mirroring
 Add Device by IP…   Scan Network…
 ──────────────
-Settings…   Quit
+Shared Port Reverses ▸   Settings…   Quit
 ```
 
 - Devices: Connected first, then most recently used.
-- Device submenu: Connect/Disconnect, Mirror with ▸ each Profile (default marked), the override checkmarks, Pinned Port, Auto-connect, Port Reverses, Custom Commands, Rename…, Pair… (when not Paired), Forget.
+- Device submenu: Connect/Disconnect, Mirror with ▸ each Profile (default marked), the override checkmarks, Pinned Port, Auto-connect, Port Reverses, Custom Commands, Rename…, Pair…, Forget. Pair… is always listed (so a status change keeps the menu's shape) and enabled while the Device is not Connected.
 - The menu is built from a snapshot and refreshed when it opens. Slow work (connect, Scan) runs off the main thread and updates the open menu in place; do not rebuild when nothing changed, because rebuilding closes open submenus.
 - Menu-bar icon: outlined when no Device is Connected, filled when one is, with a small dot while anything is Mirroring. SF Symbols, template image.
 
 ## Stage 2
 
-- Pairing: a small window with a form for the pairing port and 6-digit code, IP pre-filled; runs `adb pair`, then connects.
-- Virtual Devices: Android emulators (`emulator -list-avds`; start, cold boot, stop, wipe data) and iOS simulators (`xcrun simctl list -j`; boot, shut down, erase, open Simulator, copy UDID). Recently used simulators are listed; the rest sit under "More simulators ▸". A running emulator also gets Port Reverse and Custom Commands, never pairing, Pinned Port or Scan.
-- Port Reverse: `adb reverse tcp:N tcp:N` for the shared list plus the Device's extras, applied on every connect. Active reverses are shown in the submenu. Empty by default.
-- Custom Commands: name, shell command, target (devices, emulators, simulators or all), placeholders `{serial}`, `{ip}`, `{name}`, `{udid}`. Defined in the config file. Success flashes a checkmark on the icon; failure shows a notification with the error output.
+- Pairing: a small window with a form for the pairing port and 6-digit code, IP pre-filled; runs `adb pair`, then connects through the usual path (`:5555`, then Scan). The paired IP becomes the Device's last IP, or a Pending Device when no Device has it.
+- Virtual Devices: Android emulators (`emulator -list-avds`; start, cold boot, stop, wipe data) and iOS simulators (`xcrun simctl list -j devices available`; boot, shut down, erase, open Simulator, copy UDID). Booted simulators and the most recently booted ones (`lastBootedAt`, or `lastUsedAt` where simctl reports that instead) are listed, up to 5 besides booted ones; the rest sit under "More simulators ▸", grouped by runtime. A running emulator also gets Port Reverse and Custom Commands, never pairing, Pinned Port or Scan.
+  - Running emulators are matched to AVDs with `adb -s emulator-NNNN emu avd name`. Start passes `-port N` (the first free even console port from 5554) so the adb serial is known, then waits with `adb -s emulator-N wait-for-device` rather than polling. Stop is `adb emu kill`, then `adb wait-for-disconnect`.
+  - The AVD and simulator lists are read when the menu opens, side by side with the adb queries, with timeouts (5 s and 8 s); a slow one never holds back the Device rows.
+- Port Reverse: `adb reverse tcp:N tcp:N` for the shared list plus the Device's extras (emulators: the shared list only), applied each time the menu's refresh finds a connection without them. `adb reverse --list` is read on each refresh and only the missing ones are added. Active reverses are shown in the submenu with a checkmark; the Device's own ones are removed by clicking them. The shared list is edited under "Shared Port Reverses ▸". Empty by default.
+- Custom Commands: name, shell command, target (devices, emulators, simulators or all; default devices), placeholders `{serial}` (the adb address), `{ip}`, `{name}`, `{udid}`. Defined in the config file. Run with `/bin/zsh -lc`, a 60 s timeout, and `ADB` and `ANDROID_SERIAL` in the environment. Placeholders are inserted already single-quoted, so write `echo {name}`, not `echo "{name}"`. Success flashes a checkmark on the icon; failure shows a notification with the tail of the error output, or an alert when notifications are not allowed.
 
 ## Stage 3
 
@@ -107,4 +109,10 @@ QR pairing, a phone app in its own Mac window, logcat in Terminal, battery level
 
 ## Checking work without clicking the menu
 
-The app binary accepts `--dump-state`: it loads the config, resolves tools, queries devices once, prints the snapshot the menu would show as JSON, and exits. Use it to verify behaviour from the command line.
+The app binary accepts `--dump-state`: it loads the config, resolves tools, queries devices and Virtual Devices once, prints the snapshot the menu would show as JSON (including emulators, simulators, active Port Reverses and Custom Commands), and exits. Use it to verify behaviour from the command line.
+
+`--run-action <action> <argument…>` runs one action through the same code the menu uses, waits for it, prints `done` (or the error) and exits. It changes things, so pair it with `--config <temp path>` or `DROIDBAR_CONFIG`:
+
+- `boot-simulator <udid>`, `shutdown-simulator <udid>`
+- `start-emulator <avd>` (returns once adb sees it, after applying the shared Port Reverses), `stop-emulator <avd>`
+- `run-command <index> device|emulator|simulator <id>`: runs the Custom Command at that index in the config file
