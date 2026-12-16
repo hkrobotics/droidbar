@@ -1,0 +1,98 @@
+import Foundation
+import os
+
+/// The outcome of running a tool to completion.
+public struct ProcessResult: Sendable, Equatable {
+    public var exitCode: Int32
+    public var stdout: String
+    public var stderr: String
+    public var timedOut: Bool
+
+    public init(exitCode: Int32, stdout: String, stderr: String = "", timedOut: Bool = false) {
+        self.exitCode = exitCode
+        self.stdout = stdout
+        self.stderr = stderr
+        self.timedOut = timedOut
+    }
+
+    /// stdout followed by stderr; adb prints some results on either.
+    public var output: String { stderr.isEmpty ? stdout : stdout + "\n" + stderr }
+    public var succeeded: Bool { exitCode == 0 && !timedOut }
+}
+
+/// Runs a command and waits for it. Abstracted so the device logic can be tested with canned output.
+public protocol CommandRunning: Sendable {
+    func run(_ executable: URL, _ arguments: [String], environment: [String: String]?, timeout: Duration) async -> ProcessResult
+}
+
+extension CommandRunning {
+    public func run(_ executable: URL, _ arguments: [String], timeout: Duration = .seconds(10)) async -> ProcessResult {
+        await run(executable, arguments, environment: nil, timeout: timeout)
+    }
+}
+
+/// Runs tools with stdout and stderr redirected to temporary files rather than pipes.
+///
+/// adb may start its server as a child process that inherits the output descriptors and keeps
+/// them open for as long as it runs. With a pipe, reading to EOF would hang; with a file,
+/// completion is decided by the tool's own exit, and the output is read afterwards.
+public struct ProcessRunner: CommandRunning {
+    public init() {}
+
+    public func run(_ executable: URL, _ arguments: [String], environment: [String: String]?, timeout: Duration) async -> ProcessResult {
+        let fm = FileManager.default
+        let base = fm.temporaryDirectory.appendingPathComponent("droidbar-\(UUID().uuidString)")
+        let outURL = base.appendingPathExtension("out")
+        let errURL = base.appendingPathExtension("err")
+        defer {
+            try? fm.removeItem(at: outURL)
+            try? fm.removeItem(at: errURL)
+        }
+        guard fm.createFile(atPath: outURL.path, contents: nil),
+              fm.createFile(atPath: errURL.path, contents: nil),
+              let outHandle = try? FileHandle(forWritingTo: outURL),
+              let errHandle = try? FileHandle(forWritingTo: errURL)
+        else {
+            return ProcessResult(exitCode: -1, stdout: "", stderr: "could not create temporary output files")
+        }
+
+        let process = Process()
+        process.executableURL = executable
+        process.arguments = arguments
+        if let environment { process.environment = environment }
+        process.standardInput = FileHandle.nullDevice
+        process.standardOutput = outHandle
+        process.standardError = errHandle
+
+        let timedOut = OSAllocatedUnfairLock(initialState: false)
+        let status: Int32 = await withCheckedContinuation { continuation in
+            process.terminationHandler = { finished in
+                continuation.resume(returning: finished.terminationStatus)
+            }
+            do {
+                try process.run()
+            } catch {
+                process.terminationHandler = nil
+                continuation.resume(returning: -1)
+                return
+            }
+            let pid = process.processIdentifier
+            let seconds = Double(timeout.components.seconds) + Double(timeout.components.attoseconds) / 1e18
+            DispatchQueue.global().asyncAfter(deadline: .now() + seconds) {
+                guard process.isRunning else { return }
+                timedOut.withLock { $0 = true }
+                kill(pid, SIGTERM)
+                DispatchQueue.global().asyncAfter(deadline: .now() + 1) {
+                    if process.isRunning { kill(pid, SIGKILL) }
+                }
+            }
+        }
+        try? outHandle.close()
+        try? errHandle.close()
+
+        let stdout = (try? Data(contentsOf: outURL)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        var stderr = (try? Data(contentsOf: errURL)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        if status == -1, stderr.isEmpty { stderr = "could not launch \(executable.path)" }
+        return ProcessResult(exitCode: status, stdout: stdout, stderr: stderr, timedOut: timedOut.withLock { $0 })
+    }
+}

@@ -1,0 +1,653 @@
+import Foundation
+import os
+
+/// Owns the device state: config, adb connections, identification, Scans and Mirroring.
+/// The app talks to it with async calls and receives a new `Snapshot` whenever the menu
+/// would look different.
+public actor DeviceManager {
+    public struct Environment: Sendable {
+        public var runner: any CommandRunning
+        public var scanner: PortScanner
+        public var resolver: ToolResolver
+        /// Where scrcpy output is appended, one file per Device. Nil discards it.
+        public var logDirectory: URL?
+        /// False for `--dump-state`: look, but never connect, disconnect or change settings.
+        public var allowsChanges: Bool
+
+        public init(runner: any CommandRunning = ProcessRunner(), scanner: PortScanner = PortScanner(),
+                    resolver: ToolResolver = ToolResolver(), logDirectory: URL? = nil, allowsChanges: Bool = true) {
+            self.runner = runner
+            self.scanner = scanner
+            self.resolver = resolver
+            self.logDirectory = logDirectory
+            self.allowsChanges = allowsChanges
+        }
+    }
+
+    struct MirrorSession: Equatable {
+        var pid: Int32
+        var adbSerial: String?
+    }
+
+    private let env: Environment
+    private let configManager: ConfigManager
+    private let exitWatcher = ProcessExitWatcher()
+    private let log = Logger(subsystem: "com.hkumar.droidbar", category: "devices")
+
+    private var tools = ResolvedTools()
+    private var connections: [AdbConnection] = []
+    /// Identification results by adb transport name.
+    private var properties: [String: DeviceProperties] = [:]
+    private var sessions: [DeviceID: MirrorSession] = [:]
+    private var connecting: Set<DeviceID> = []
+    private var notPaired: Set<DeviceID> = []
+    /// Devices the user disconnected: not Auto-connected again until wake or network change.
+    private var userDisconnected: Set<DeviceID> = []
+    /// IPs whose Scan found nothing recently, so opening the menu does not Scan them again.
+    private var recentScanMisses: [String: ContinuousClock.Instant] = [:]
+    private var activity: String?
+    private var message: String?
+    private var autoConnectRunning = false
+    private var autoConnectRequested = false
+
+    private var observer: (@Sendable (Snapshot) -> Void)?
+    private var lastPublished: Snapshot?
+
+    public init(configFile: ConfigFile, environment: Environment = Environment()) {
+        self.env = environment
+        self.configManager = ConfigManager(file: configFile, mode: environment.allowsChanges ? .readWrite : .createOnly)
+        self.tools = environment.resolver.resolveAll(configManager.config.tools)
+    }
+
+    // MARK: Observing
+
+    /// Called with each new Snapshot that differs from the last one.
+    public func setObserver(_ observer: (@Sendable (Snapshot) -> Void)?) {
+        self.observer = observer
+    }
+
+    public func snapshot() -> Snapshot {
+        makeSnapshot()
+    }
+
+    private func publish() {
+        let snapshot = makeSnapshot()
+        guard snapshot != lastPublished else { return }
+        lastPublished = snapshot
+        observer?(snapshot)
+    }
+
+    // MARK: Triggers
+
+    /// Launch: read settings, find running scrcpy windows, query adb, Auto-connect.
+    public func start() async {
+        reloadConfig()
+        await refresh()
+        await detectRunningMirrors()
+        await autoConnect()
+    }
+
+    /// The menu opened: re-read settings, query adb, Auto-connect in the background.
+    public func menuOpened() async {
+        reloadConfig()
+        await refresh()
+        await detectRunningMirrors()
+        await autoConnect()
+    }
+
+    /// Wake or network change: the user's earlier Disconnect no longer holds back Auto-connect.
+    public func networkChanged() async {
+        userDisconnected.removeAll()
+        recentScanMisses.removeAll()
+        notPaired.removeAll()
+        await refresh()
+        await autoConnect()
+    }
+
+    public func reloadConfig() {
+        configManager.reload()
+        tools = env.resolver.resolveAll(configManager.config.tools)
+        publish()
+    }
+
+    // MARK: Querying adb
+
+    /// Reads `adb devices -l`, identifies new connections, remembers Connected Devices, keeps one
+    /// connection per Device and re-applies Pinned Ports.
+    public func refresh() async {
+        guard let adb = tools.url(.adb) else {
+            connections = []
+            publish()
+            return
+        }
+        let result = await env.runner.run(adb, ["devices", "-l"], timeout: .seconds(8))
+        guard result.succeeded else {
+            log.error("adb devices failed: \(result.output, privacy: .public)")
+            message = "adb devices failed" + (result.timedOut ? " (timed out)" : "")
+            publish()
+            return
+        }
+        connections = AdbParser.parseDevices(result.stdout).filter { !$0.isEmulator }
+        let ids = Set(connections.map(\.id))
+        properties = properties.filter { ids.contains($0.key) }
+
+        for connection in connections where connection.state.isOnline && properties[connection.id] == nil {
+            let identify = await env.runner.run(adb, ["-s", connection.id, "shell", AdbParser.identifyScript], timeout: .seconds(8))
+            if identify.succeeded {
+                properties[connection.id] = AdbParser.parseIdentify(identify.stdout)
+            }
+        }
+        publish()
+
+        guard env.allowsChanges else { return }
+        rememberConnectedDevices()
+        await keepOneConnectionPerDevice(adb: adb)
+        await applyPinnedPorts(adb: adb)
+        publish()
+    }
+
+    private func serial(of connection: AdbConnection) -> String? {
+        properties[connection.id]?.serial ?? connection.serialHint
+    }
+
+    private func rememberConnectedDevices() {
+        let identified = connections.compactMap { c -> (AdbConnection, DeviceProperties, String)? in
+            guard c.state.isOnline, let p = properties[c.id], let s = p.serial else { return nil }
+            return (c, p, s)
+        }
+        guard !identified.isEmpty else { return }
+        configManager.update { config in
+            for (connection, props, serial) in identified {
+                config.recordConnection(serial: serial, ip: connection.ip ?? props.wifiIP,
+                                        model: props.model, detectedKind: props.kind)
+            }
+        }
+        for (_, _, serial) in identified { notPaired.remove(serial) }
+    }
+
+    private func keepOneConnectionPerDevice(adb: URL) async {
+        let groups = Dictionary(grouping: connections.filter { serial(of: $0) != nil }) { serial(of: $0)! }
+        var dropped = false
+        for (serial, group) in groups where group.count > 1 {
+            for connection in ConnectionChooser.choose(group).drop {
+                log.info("dropping \(connection.id, privacy: .public) for \(serial, privacy: .private)")
+                _ = await env.runner.run(adb, ["disconnect", connection.id], timeout: .seconds(5))
+                dropped = true
+            }
+        }
+        if dropped { await reloadConnections(adb: adb) }
+    }
+
+    /// Re-reads the connection list without the follow-up work of `refresh()`.
+    private func reloadConnections(adb: URL) async {
+        let result = await env.runner.run(adb, ["devices", "-l"], timeout: .seconds(8))
+        guard result.succeeded else { return }
+        connections = AdbParser.parseDevices(result.stdout).filter { !$0.isEmulator }
+    }
+
+    /// Pinned Port: when on, and the Device is Connected another way but not listening on 5555,
+    /// run `adb tcpip 5555`. Over Wireless debugging, then reconnect on :5555 and drop the old
+    /// connection. Over USB the USB connection stays preferred, and :5555 is there once unplugged.
+    private func applyPinnedPorts(adb: URL) async {
+        for device in configManager.config.devices where device.pinnedPort {
+            guard let serial = device.serial else { continue }
+            let mine = connections.filter { self.serial(of: $0) == serial && $0.state.isOnline }
+            guard let keep = ConnectionChooser.choose(mine).keep, keep.route != .pinnedPort,
+                  !mine.contains(where: { $0.route == .pinnedPort }),
+                  properties[keep.id]?.isListeningOnPinnedPort != true
+            else { continue }
+            log.info("applying Pinned Port via \(keep.route.rawValue, privacy: .public)")
+            let result = await env.runner.run(adb, ["-s", keep.id, "tcpip", String(pinnedPortNumber)], timeout: .seconds(8))
+            guard result.succeeded else {
+                message = "Pinned Port failed for \(device.displayName)"
+                continue
+            }
+            properties[keep.id] = nil
+            if keep.route == .wirelessDebugging, let ip = keep.ip ?? device.lastIP {
+                // adbd restarts; give it a moment before reconnecting.
+                for _ in 0..<5 {
+                    try? await Task.sleep(for: .seconds(1))
+                    let out = await env.runner.run(adb, ["connect", "\(ip):\(pinnedPortNumber)"], timeout: .seconds(5))
+                    if AdbParser.parseConnect(out.output) == .connected { break }
+                }
+                _ = await env.runner.run(adb, ["disconnect", keep.id], timeout: .seconds(5))
+            }
+            await reloadConnections(adb: adb)
+        }
+    }
+
+    // MARK: Connecting
+
+    /// Connects every Known and Pending Device with Auto-connect on that is not Connected.
+    /// Coalesces: a request while one runs triggers one more pass afterwards.
+    public func autoConnect() async {
+        guard env.allowsChanges, tools.adb != nil else { return }
+        if autoConnectRunning {
+            autoConnectRequested = true
+            return
+        }
+        autoConnectRunning = true
+        defer { autoConnectRunning = false }
+        repeat {
+            autoConnectRequested = false
+            let candidates = configManager.config.devices.filter { device in
+                device.autoConnect && device.lastIP != nil && !userDisconnected.contains(device.id)
+                    && !isConnected(device)
+            }
+            await withTaskGroup(of: Void.self) { group in
+                for device in candidates {
+                    group.addTask { await self.connect(device.id, userInitiated: false) }
+                }
+            }
+        } while autoConnectRequested
+    }
+
+    /// Connects by the Device's last IP: `:5555` first, then a Scan of the Wireless debugging range.
+    public func connect(_ id: DeviceID, userInitiated: Bool = true) async {
+        guard env.allowsChanges, let adb = tools.url(.adb) else { return }
+        guard let device = configManager.config.device(id) else { return }
+        if userInitiated {
+            userDisconnected.remove(id)
+            message = nil
+        }
+        guard !isConnected(device), !connecting.contains(id) else { return }
+        guard let ip = device.lastIP else {
+            if userInitiated { message = "\(device.displayName) has no known IP address" }
+            publish()
+            return
+        }
+        connecting.insert(id)
+        publish()
+        let outcome = await connect(ip: ip, adb: adb, scanAllowed: userInitiated || !scannedRecently(ip))
+        connecting.remove(id)
+        switch outcome {
+        case .connected:
+            notPaired.remove(id)
+            if userInitiated { touch(id) }
+            await refresh()
+        case .unauthorized:
+            notPaired.insert(id)
+            await refresh()
+        default:
+            if userInitiated { message = "Could not connect to \(device.displayName)" }
+        }
+        publish()
+    }
+
+    private func scannedRecently(_ ip: String) -> Bool {
+        guard let when = recentScanMisses[ip] else { return false }
+        return ContinuousClock.now - when < .seconds(60)
+    }
+
+    private func connect(ip: String, adb: URL, scanAllowed: Bool) async -> ConnectOutcome {
+        let classic = await env.scanner.probe(ScanTarget(host: ip, port: pinnedPortNumber))
+        switch classic {
+        case .open:
+            let outcome = await adbConnect(adb, ip: ip, port: pinnedPortNumber)
+            if outcome == .connected || outcome == .unauthorized { return outcome }
+        case .unreachable, .timedOut:
+            return .unreachable // The host is off or away; a Scan would only time out.
+        case .closed:
+            break
+        }
+        guard scanAllowed else { return .refused }
+        let ports = await env.scanner.openPorts(host: ip, ports: PortScanner.wirelessDebuggingPorts)
+        var sawTrustRefusal = false
+        for port in ports where port != pinnedPortNumber {
+            switch await adbConnect(adb, ip: ip, port: port) {
+            case .connected: return .connected
+            case .unauthorized: sawTrustRefusal = true
+            default: continue
+            }
+        }
+        if sawTrustRefusal { return .unauthorized }
+        recentScanMisses[ip] = .now
+        return ports.isEmpty ? .refused : .failed("no adb port answered")
+    }
+
+    private func adbConnect(_ adb: URL, ip: String, port: Int) async -> ConnectOutcome {
+        let result = await env.runner.run(adb, ["connect", "\(ip):\(port)"], timeout: .seconds(8))
+        return AdbParser.parseConnect(result.output)
+    }
+
+    /// Disconnects every network connection of the Device. USB cannot be disconnected.
+    public func disconnect(_ id: DeviceID) async {
+        guard env.allowsChanges, let adb = tools.url(.adb) else { return }
+        userDisconnected.insert(id)
+        for connection in connectionsFor(id) where connection.isNetwork {
+            _ = await env.runner.run(adb, ["disconnect", connection.id], timeout: .seconds(5))
+        }
+        await refresh()
+    }
+
+    /// "Scan Network…": probes port 5555 across the Mac's /24 and connects to what answers.
+    /// Only ever started by the user.
+    public func scanNetwork() async {
+        guard env.allowsChanges, let adb = tools.url(.adb), activity == nil else { return }
+        guard let myIP = LocalNetwork.primaryIPv4() else {
+            message = "No local network to scan"
+            publish()
+            return
+        }
+        activity = "Scanning network…"
+        message = nil
+        publish()
+        let targets = LocalNetwork.subnetHosts(around: myIP).map { ScanTarget(host: $0, port: pinnedPortNumber) }
+        let open = await env.scanner.scan(targets).filter { $0.value == .open }.map(\.key.host).sorted()
+        var found = 0
+        for ip in open {
+            let outcome = await adbConnect(adb, ip: ip, port: pinnedPortNumber)
+            guard outcome == .connected || outcome == .unauthorized else { continue }
+            found += 1
+            let known = configManager.config.devices.contains { $0.lastIP == ip }
+            if !known { configManager.update { $0.addPendingDevice(ip: ip) } }
+        }
+        activity = nil
+        message = found == 0 ? "Scan found no devices on port \(pinnedPortNumber)" : nil
+        await refresh()
+    }
+
+    // MARK: Mirroring
+
+    /// Clicking a Device row: connect then mirror, or mirror. Returns the scrcpy pid to bring
+    /// to the front when the Device is already Mirroring.
+    public func primaryAction(_ id: DeviceID) async -> Int32? {
+        if let session = sessions[id] { return session.pid }
+        await mirror(id, profile: nil)
+        return nil
+    }
+
+    public func mirroringPID(_ id: DeviceID) -> Int32? { sessions[id]?.pid }
+
+    /// Starts scrcpy for the Device with the named Profile (nil: its default), connecting first
+    /// if needed.
+    public func mirror(_ id: DeviceID, profile profileName: String?) async {
+        guard env.allowsChanges else { return }
+        guard let adb = tools.url(.adb), let scrcpy = tools.url(.scrcpy) else {
+            message = "Mirroring needs adb and scrcpy"
+            publish()
+            return
+        }
+        guard sessions[id] == nil else { return }
+        message = nil
+        if configManager.config.device(id).map(isConnected) != true {
+            await connect(id, userInitiated: true)
+        }
+        // A Pending Device becomes a Known Device on connect; follow it by IP.
+        let resolvedID = configManager.config.device(id) != nil ? id : knownIDAfterConnect(pendingID: id)
+        guard let resolvedID, let device = configManager.config.device(resolvedID),
+              let connection = ConnectionChooser.choose(connectionsFor(resolvedID)).keep
+        else {
+            publish()
+            return
+        }
+        guard sessions[resolvedID] == nil else { return }
+        let config = configManager.config
+        guard let profile = profileName.flatMap(config.profile(named:)) ?? config.defaultProfile(for: device) else {
+            message = "No Profiles in the config file"
+            publish()
+            return
+        }
+        let args = ScrcpyArguments.build(profile: profile, overrides: device.overrides, context: .init(
+            nickname: device.displayName, adbSerial: connection.id, recordingsFolder: config.recordingsFolder))
+        if let folder = ScrcpyArguments.recordingDirectory(in: args) {
+            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+        }
+        var environment = ProcessInfo.processInfo.environment
+        environment["ADB"] = adb.path
+        let logFile = env.logDirectory.map { dir -> URL in
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir.appendingPathComponent("scrcpy-\(ScrcpyArguments.fileSafe(resolvedID)).log")
+        }
+        do {
+            let pid = try DetachedProcess.spawn(scrcpy, arguments: args, environment: environment, logFile: logFile)
+            log.info("scrcpy \(pid) started with \(args.joined(separator: " "), privacy: .private)")
+            track(pid: pid, for: resolvedID, adbSerial: connection.id)
+            touch(resolvedID)
+        } catch {
+            message = "Could not start scrcpy: \(error)"
+        }
+        publish()
+    }
+
+    private func knownIDAfterConnect(pendingID: DeviceID) -> DeviceID? {
+        guard pendingID.hasPrefix("pending:") else { return nil }
+        let ip = String(pendingID.dropFirst("pending:".count))
+        return configManager.config.devices.first { $0.lastIP == ip && !$0.isPending }?.id
+    }
+
+    /// Mirrors every Connected Device that is not Mirroring, with its default Profile.
+    public func mirrorAll() async {
+        let ids = configManager.config.devices.filter { isConnected($0) && sessions[$0.id] == nil }.map(\.id)
+        for id in ids { await mirror(id, profile: nil) }
+    }
+
+    public func stopMirroring(_ id: DeviceID) {
+        guard let session = sessions[id] else { return }
+        kill(session.pid, SIGTERM)
+    }
+
+    public func stopAllMirroring() {
+        for session in sessions.values { kill(session.pid, SIGTERM) }
+    }
+
+    /// Finds scrcpy processes already running (for example from before droidbar launched) and
+    /// shows their Devices as Mirroring.
+    public func detectRunningMirrors() async {
+        let ps = await env.runner.run(URL(fileURLWithPath: "/bin/ps"), ScrcpyProcessParser.psArguments, timeout: .seconds(3))
+        guard ps.succeeded else { return }
+        let tracked = Set(sessions.values.map(\.pid))
+        for process in ScrcpyProcessParser.parse(ps.stdout) where !tracked.contains(process.pid) {
+            guard let id = deviceID(forAdbSerial: process.adbSerial) else { continue }
+            if sessions[id] == nil { track(pid: process.pid, for: id, adbSerial: process.adbSerial) }
+        }
+        publish()
+    }
+
+    private func deviceID(forAdbSerial adbSerial: String?) -> DeviceID? {
+        let devices = configManager.config.devices
+        guard let adbSerial else {
+            // scrcpy without a serial mirrors the only Device; attribute it when that is unambiguous.
+            let connected = devices.filter(isConnected)
+            return connected.count == 1 ? connected[0].id : nil
+        }
+        if let connection = connections.first(where: { $0.id == adbSerial }), let serial = serial(of: connection),
+           devices.contains(where: { $0.serial == serial }) {
+            return serial
+        }
+        if devices.contains(where: { $0.serial == adbSerial }) { return adbSerial }
+        if let (ip, _) = AdbParser.splitAddress(adbSerial) {
+            return devices.first { $0.lastIP == ip }?.id
+        }
+        return nil
+    }
+
+    private func track(pid: Int32, for id: DeviceID, adbSerial: String?) {
+        sessions[id] = MirrorSession(pid: pid, adbSerial: adbSerial)
+        exitWatcher.watch(pid) { [weak self] status in
+            guard let self else { return }
+            Task { await self.mirroringEnded(id: id, pid: pid, status: status) }
+        }
+    }
+
+    private func mirroringEnded(id: DeviceID, pid: Int32, status: Int32?) {
+        guard sessions[id]?.pid == pid else { return }
+        sessions[id] = nil
+        if let status, status != 0 {
+            log.notice("scrcpy \(pid) exited with \(status)")
+            if let name = configManager.config.device(id)?.displayName {
+                message = "Mirroring \(name) ended with an error (\(status))"
+            }
+        }
+        publish()
+    }
+
+    // MARK: Settings
+
+    /// Saves a Pending Device for `ip` and tries to connect to it.
+    public func addDevice(ip: String) async {
+        guard env.allowsChanges else { return }
+        var id: DeviceID = ""
+        configManager.update { id = $0.addPendingDevice(ip: ip) }
+        publish()
+        await connect(id, userInitiated: true)
+    }
+
+    public func rename(_ id: DeviceID, to nickname: String) {
+        change(id) { $0.nickname = nickname.trimmingCharacters(in: .whitespacesAndNewlines) }
+    }
+
+    public func forget(_ id: DeviceID) {
+        guard env.allowsChanges else { return }
+        configManager.update { $0.forget(id) }
+        publish()
+    }
+
+    public func setDefaultProfile(_ id: DeviceID, _ profile: String) { change(id) { $0.profile = profile } }
+    public func setMaxSize(_ id: DeviceID, _ size: Int?) { change(id) { $0.overrides.maxSize = size } }
+    public func toggleAudio(_ id: DeviceID) { change(id) { $0.overrides.audio.toggle() } }
+    public func toggleAlwaysOnTop(_ id: DeviceID) { change(id) { $0.overrides.alwaysOnTop.toggle() } }
+    public func toggleScreenOff(_ id: DeviceID) { change(id) { $0.overrides.screenOff.toggle() } }
+    public func toggleStayAwake(_ id: DeviceID) { change(id) { $0.overrides.stayAwake.toggle() } }
+    public func setKind(_ id: DeviceID, _ kind: Kind?) { change(id) { $0.kind = kind } }
+
+    public func toggleAutoConnect(_ id: DeviceID) async {
+        change(id) { $0.autoConnect.toggle() }
+        if configManager.config.device(id)?.autoConnect == true { await connect(id, userInitiated: false) }
+    }
+
+    public func togglePinnedPort(_ id: DeviceID) async {
+        change(id) { $0.pinnedPort.toggle() }
+        if configManager.config.device(id)?.pinnedPort == true { await refresh() }
+    }
+
+    private func change(_ id: DeviceID, _ body: @escaping (inout DeviceConfig) -> Void) {
+        guard env.allowsChanges else { return }
+        configManager.update { $0.updateDevice(id, body) }
+        publish()
+    }
+
+    private func touch(_ id: DeviceID) {
+        let now = Date()
+        configManager.update { $0.updateDevice(id) { $0.lastUsed = now } }
+    }
+
+    // MARK: Building the Snapshot
+
+    /// Connections that belong to a configured Device: by identified serial, by the serial in the
+    /// transport name, or (for connections not yet identified) by IP.
+    private func connectionsFor(_ id: DeviceID) -> [AdbConnection] {
+        guard let device = configManager.config.device(id) else {
+            return connections.filter { "adb:" + $0.id == id }
+        }
+        return connections.filter { belongs($0, to: device) }
+    }
+
+    private func belongs(_ connection: AdbConnection, to device: DeviceConfig) -> Bool {
+        if let serial = serial(of: connection) {
+            if let mine = device.serial { return serial == mine }
+            // A Pending Device has no serial: an identified connection on its IP is not it once
+            // another Device owns that serial.
+            if configManager.config.devices.contains(where: { $0.serial == serial }) { return false }
+        }
+        guard let ip = connection.ip else { return false }
+        return ip == device.lastIP
+    }
+
+    private func isConnected(_ device: DeviceConfig) -> Bool {
+        connections.contains { $0.state.isOnline && belongs($0, to: device) }
+    }
+
+    private func makeSnapshot() -> Snapshot {
+        let config = configManager.config
+        var claimed = Set<String>()
+        var rows: [DeviceRow] = []
+
+        for device in config.devices {
+            let mine = connections.filter { belongs($0, to: device) }
+            claimed.formUnion(mine.map(\.id))
+            let best = ConnectionChooser.best(mine)
+            let session = sessions[device.id]
+            let status: DeviceStatus
+            if session != nil {
+                status = .mirroring
+            } else if connecting.contains(device.id) {
+                status = .connecting
+            } else if let best, best.state.isOnline {
+                status = .connected
+            } else if mine.contains(where: { $0.state == .unauthorized || $0.state == .authorizing }) {
+                status = .unauthorized
+            } else if notPaired.contains(device.id) {
+                status = .notPaired
+            } else if !mine.isEmpty {
+                status = .offline
+            } else {
+                status = device.isPending ? .pending : .notConnected
+            }
+            let props = best.flatMap { properties[$0.id] }
+            let kind = device.kind ?? props?.kind ?? device.detectedKind ?? .phone
+            rows.append(DeviceRow(
+                id: device.id,
+                name: device.displayName,
+                serial: device.serial,
+                kind: kind,
+                kindOverridden: device.kind != nil,
+                status: status,
+                route: best?.route,
+                adbSerial: best?.id,
+                address: best?.ip.flatMap { ip in best?.port.map { "\(ip):\($0)" } } ?? device.lastIP,
+                isRemembered: true,
+                isPending: device.isPending,
+                autoConnect: device.autoConnect,
+                pinnedPort: device.pinnedPort,
+                defaultProfile: config.defaultProfile(for: device)?.name,
+                overrides: device.overrides,
+                lastUsed: device.lastUsed,
+                mirroringPID: session?.pid
+            ))
+        }
+
+        // Connections adb sees that no configured Device claims (not yet identified, or
+        // `--dump-state`, which never saves).
+        let unclaimed = connections.filter { !claimed.contains($0.id) }
+        let bySerial = Dictionary(grouping: unclaimed) { serial(of: $0) ?? $0.id }
+        for (key, group) in bySerial {
+            guard let best = ConnectionChooser.best(group) else { continue }
+            let props = properties[best.id]
+            let status: DeviceStatus = switch best.state {
+            case .device: .connected
+            case .unauthorized, .authorizing: .unauthorized
+            default: .offline
+            }
+            rows.append(DeviceRow(
+                id: "adb:" + best.id,
+                name: props?.model ?? best.model?.replacingOccurrences(of: "_", with: " ") ?? key,
+                serial: props?.serial ?? best.serialHint,
+                kind: props?.kind ?? .phone,
+                kindOverridden: false,
+                status: status,
+                route: best.route,
+                adbSerial: best.id,
+                address: best.ip.flatMap { ip in best.port.map { "\(ip):\($0)" } },
+                isRemembered: false,
+                isPending: false,
+                autoConnect: false,
+                pinnedPort: false,
+                defaultProfile: nil,
+                overrides: MirrorOverrides(),
+                lastUsed: nil,
+                mirroringPID: nil
+            ))
+        }
+
+        return Snapshot(
+            configPath: configManager.file.url.path,
+            configProblem: configManager.problem,
+            tools: Tool.allCases.map { ToolStatus(tool: $0, path: tools[$0], installHint: $0.installHint) },
+            devices: Snapshot.sorted(rows),
+            profiles: config.profiles.map(\.name),
+            activity: activity,
+            message: message
+        )
+    }
+}

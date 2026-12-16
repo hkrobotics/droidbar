@@ -1,0 +1,280 @@
+import Foundation
+
+/// The state adb reports for one transport in `adb devices`.
+public enum AdbState: String, Codable, Sendable {
+    case device
+    case offline
+    case unauthorized
+    case authorizing
+    case connecting
+    case noPermissions = "no permissions"
+    case recovery
+    case sideload
+    case bootloader
+    case rescue
+    case host
+    case unknown
+
+    public var isOnline: Bool { self == .device }
+}
+
+/// How a connection reaches a Device. Declared in order of preference: only the best one is kept.
+public enum Route: String, Codable, Sendable, Comparable {
+    case usb
+    case pinnedPort
+    case wirelessDebugging
+
+    var rank: Int {
+        switch self {
+        case .usb: 0
+        case .pinnedPort: 1
+        case .wirelessDebugging: 2
+        }
+    }
+
+    public static func < (lhs: Route, rhs: Route) -> Bool { lhs.rank < rhs.rank }
+
+    public var label: String {
+        switch self {
+        case .usb: "USB"
+        case .pinnedPort: "Pinned Port"
+        case .wirelessDebugging: "Wireless debugging"
+        }
+    }
+}
+
+/// The classic adb port, kept open by a Pinned Port.
+public let pinnedPortNumber = 5555
+
+/// One line of `adb devices -l`: a single connection, not necessarily a whole Device.
+public struct AdbConnection: Sendable, Equatable, Codable {
+    /// adb's transport name: a USB serial, `ip:port`, or an mDNS service name.
+    public var id: String
+    public var state: AdbState
+    public var route: Route
+    public var ip: String?
+    public var port: Int?
+    public var model: String?
+    public var product: String?
+    public var deviceName: String?
+    public var transportID: String?
+    public var isEmulator: Bool
+    /// The Device serial when it can be read from the transport name alone (USB, mDNS).
+    public var serialHint: String?
+
+    public init(id: String, state: AdbState, route: Route, ip: String? = nil, port: Int? = nil,
+                model: String? = nil, product: String? = nil, deviceName: String? = nil,
+                transportID: String? = nil, isEmulator: Bool = false, serialHint: String? = nil) {
+        self.id = id
+        self.state = state
+        self.route = route
+        self.ip = ip
+        self.port = port
+        self.model = model
+        self.product = product
+        self.deviceName = deviceName
+        self.transportID = transportID
+        self.isEmulator = isEmulator
+        self.serialHint = serialHint
+    }
+
+    /// True for connections that `adb disconnect` can drop (anything not over USB).
+    public var isNetwork: Bool { route != .usb }
+}
+
+/// What `adb connect` reported.
+public enum ConnectOutcome: Sendable, Equatable {
+    case connected
+    /// The port answered but the Device does not trust this Mac.
+    case unauthorized
+    case refused
+    case unreachable
+    case failed(String)
+}
+
+/// Properties read from a connected Device with `AdbParser.identifyScript`.
+public struct DeviceProperties: Sendable, Equatable, Codable {
+    public var serial: String?
+    public var model: String?
+    public var manufacturer: String?
+    public var characteristics: String?
+    public var hasLeanback: Bool
+    /// `service.adb.tcp.port`: 5555 when classic adb is listening on the network.
+    public var tcpPort: Int?
+    public var wifiIP: String?
+
+    public init(serial: String? = nil, model: String? = nil, manufacturer: String? = nil,
+                characteristics: String? = nil, hasLeanback: Bool = false, tcpPort: Int? = nil, wifiIP: String? = nil) {
+        self.serial = serial
+        self.model = model
+        self.manufacturer = manufacturer
+        self.characteristics = characteristics
+        self.hasLeanback = hasLeanback
+        self.tcpPort = tcpPort
+        self.wifiIP = wifiIP
+    }
+
+    /// TV when the Device reports itself as a television, otherwise Phone.
+    public var kind: Kind {
+        let traits = (characteristics ?? "").split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        return traits.contains("tv") || hasLeanback ? .tv : .phone
+    }
+
+    public var isListeningOnPinnedPort: Bool { tcpPort == pinnedPortNumber }
+}
+
+public enum AdbParser {
+    /// Parses `adb devices -l`. Header lines and adb server start-up messages are skipped.
+    public static func parseDevices(_ output: String) -> [AdbConnection] {
+        output.split(whereSeparator: \.isNewline).compactMap { parseDeviceLine(String($0)) }
+    }
+
+    static func parseDeviceLine(_ line: String) -> AdbConnection? {
+        let trimmed = line.trimmingCharacters(in: .whitespaces)
+        guard !trimmed.isEmpty, !trimmed.hasPrefix("*"), !trimmed.hasPrefix("List of devices"),
+              !trimmed.hasPrefix("adb server"), !trimmed.hasPrefix("error:")
+        else { return nil }
+        guard let gap = trimmed.firstIndex(where: { $0 == " " || $0 == "\t" }) else { return nil }
+        let id = String(trimmed[..<gap])
+        var rest = trimmed[gap...].trimmingCharacters(in: .whitespaces)
+
+        let state: AdbState
+        if rest.hasPrefix(AdbState.noPermissions.rawValue) {
+            state = .noPermissions
+            // The explanation runs up to the first key:value token; skip it word by word below.
+        } else {
+            let word = rest.prefix { !$0.isWhitespace }
+            state = AdbState(rawValue: String(word)) ?? .unknown
+            rest = String(rest.dropFirst(word.count))
+        }
+
+        var fields: [String: String] = [:]
+        for token in rest.split(whereSeparator: \.isWhitespace) {
+            guard let colon = token.firstIndex(of: ":") else { continue }
+            let key = token[..<colon]
+            guard !key.isEmpty, key.allSatisfy({ $0.isLowercase || $0 == "_" }) else { continue }
+            fields[String(key)] = String(token[token.index(after: colon)...])
+        }
+
+        var connection = AdbConnection(
+            id: id, state: state, route: .usb,
+            model: fields["model"], product: fields["product"], deviceName: fields["device"],
+            transportID: fields["transport_id"]
+        )
+        if id.hasPrefix("emulator-") {
+            connection.isEmulator = true
+        } else if let (ip, port) = splitAddress(id) {
+            connection.ip = ip
+            connection.port = port
+            connection.route = port == pinnedPortNumber ? .pinnedPort : .wirelessDebugging
+        } else if let mdns = parseMDNSName(id) {
+            connection.route = mdns.isTLS ? .wirelessDebugging : .pinnedPort
+            connection.serialHint = mdns.serial
+        } else {
+            connection.serialHint = id
+        }
+        return connection
+    }
+
+    /// Splits `1.2.3.4:5555` or `[fe80::1]:5555` into host and port.
+    public static func splitAddress(_ value: String) -> (String, Int)? {
+        if value.hasPrefix("["), let close = value.firstIndex(of: "]") {
+            let host = String(value[value.index(after: value.startIndex)..<close])
+            let after = value[value.index(after: close)...]
+            guard after.hasPrefix(":"), let port = Int(after.dropFirst()) else { return nil }
+            return (host, port)
+        }
+        guard let colon = value.lastIndex(of: ":") else { return nil }
+        let host = String(value[..<colon])
+        guard let port = Int(value[value.index(after: colon)...]), isIPv4(host) else { return nil }
+        return (host, port)
+    }
+
+    public static func isIPv4(_ value: String) -> Bool {
+        let parts = value.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count == 4 && parts.allSatisfy { part in
+            !part.isEmpty && part.count <= 3 && part.allSatisfy(\.isASCII) && (UInt8(part) != nil)
+        }
+    }
+
+    /// `adb-<serial>-<suffix>._adb-tls-connect._tcp` (Wireless debugging) or
+    /// `adb-<serial>-<suffix>._adb._tcp` (classic adb advertised over mDNS).
+    static func parseMDNSName(_ id: String) -> (serial: String?, isTLS: Bool)? {
+        let isTLS = id.contains("._adb-tls-connect._tcp")
+        guard isTLS || id.contains("._adb._tcp") else { return nil }
+        guard let dot = id.firstIndex(of: ".") else { return (nil, isTLS) }
+        var instance = id[..<dot]
+        guard instance.hasPrefix("adb-") else { return (nil, isTLS) }
+        instance = instance.dropFirst(4)
+        if let dash = instance.lastIndex(of: "-") { instance = instance[..<dash] }
+        return (instance.isEmpty ? nil : String(instance), isTLS)
+    }
+
+    /// Classifies the text `adb connect` prints. adb exits 0 even on failure, so only the text counts.
+    public static func parseConnect(_ output: String) -> ConnectOutcome {
+        let text = output.trimmingCharacters(in: .whitespacesAndNewlines)
+        let lower = text.lowercased()
+        if lower.hasPrefix("connected to") || lower.hasPrefix("already connected to") { return .connected }
+        if lower.contains("authenticate") || lower.contains("unauthorized") { return .unauthorized }
+        if lower.contains("connection refused") { return .refused }
+        if lower.contains("no route to host") || lower.contains("timed out") || lower.contains("host is down")
+            || lower.contains("network is unreachable") {
+            return .unreachable
+        }
+        return .failed(text.isEmpty ? "adb connect printed nothing" : text)
+    }
+
+    static let sectionMarker = "__droidbar__"
+
+    /// A shell script run with `adb shell` to identify a Device in one round trip.
+    /// Prints all properties, then the leanback feature check, then the Wi-Fi address.
+    public static let identifyScript = """
+    getprop; echo \(sectionMarker); \
+    case "$(getprop ro.build.characteristics)" in *tv*) echo true;; *) pm has-feature android.software.leanback 2>/dev/null;; esac; \
+    echo \(sectionMarker); ip -4 -o addr show wlan0 2>/dev/null
+    """
+
+    /// Parses `getprop` output: `[key]: [value]` per line.
+    public static func parseProperties(_ output: String) -> [String: String] {
+        var result: [String: String] = [:]
+        for line in output.split(whereSeparator: \.isNewline) {
+            guard line.hasPrefix("["), let keyEnd = line.range(of: "]: [") else { continue }
+            let key = line[line.index(after: line.startIndex)..<keyEnd.lowerBound]
+            var value = line[keyEnd.upperBound...]
+            if value.hasSuffix("]") { value = value.dropLast() }
+            result[String(key)] = String(value)
+        }
+        return result
+    }
+
+    /// Parses the output of `identifyScript`.
+    public static func parseIdentify(_ output: String) -> DeviceProperties {
+        let sections = output.components(separatedBy: sectionMarker)
+        let props = parseProperties(sections.first ?? "")
+        let leanback = sections.count > 1 && sections[1].trimmingCharacters(in: .whitespacesAndNewlines) == "true"
+        let wifi = sections.count > 2 ? parseInetAddress(sections[2]) : nil
+        func value(_ key: String) -> String? {
+            guard let v = props[key]?.trimmingCharacters(in: .whitespaces), !v.isEmpty else { return nil }
+            return v
+        }
+        return DeviceProperties(
+            serial: value("ro.serialno") ?? value("ro.boot.serialno"),
+            model: value("ro.product.model"),
+            manufacturer: value("ro.product.manufacturer"),
+            characteristics: value("ro.build.characteristics"),
+            hasLeanback: leanback,
+            tcpPort: value("service.adb.tcp.port").flatMap(Int.init),
+            wifiIP: wifi
+        )
+    }
+
+    /// Finds `inet a.b.c.d/nn` in `ip addr` output.
+    static func parseInetAddress(_ output: String) -> String? {
+        let tokens = output.split(whereSeparator: \.isWhitespace)
+        for (i, token) in tokens.enumerated() where token == "inet" && i + 1 < tokens.count {
+            let address = tokens[i + 1].split(separator: "/").first.map(String.init) ?? ""
+            if isIPv4(address) { return address }
+        }
+        return nil
+    }
+}
