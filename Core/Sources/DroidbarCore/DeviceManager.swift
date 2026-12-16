@@ -29,29 +29,48 @@ public actor DeviceManager {
         var adbSerial: String?
     }
 
-    private let env: Environment
-    private let configManager: ConfigManager
-    private let exitWatcher = ProcessExitWatcher()
-    private let log = Logger(subsystem: "com.hkumar.droidbar", category: "devices")
+    let env: Environment
+    let configManager: ConfigManager
+    let exitWatcher = ProcessExitWatcher()
+    let log = Logger(subsystem: "com.hkumar.droidbar", category: "devices")
 
-    private var tools = ResolvedTools()
-    private var connections: [AdbConnection] = []
+    var tools = ResolvedTools()
+    /// Physical Devices' connections. Emulators are kept apart in `emulatorConnections`.
+    var connections: [AdbConnection] = []
     /// Identification results by adb transport name.
     private var properties: [String: DeviceProperties] = [:]
     private var sessions: [DeviceID: MirrorSession] = [:]
     private var connecting: Set<DeviceID> = []
-    private var notPaired: Set<DeviceID> = []
+    var notPaired: Set<DeviceID> = []
     /// Devices the user disconnected: not Auto-connected again until wake or network change.
     private var userDisconnected: Set<DeviceID> = []
     /// IPs whose Scan found nothing recently, so opening the menu does not Scan them again.
-    private var recentScanMisses: [String: ContinuousClock.Instant] = [:]
+    var recentScanMisses: [String: ContinuousClock.Instant] = [:]
     private var activity: String?
-    private var message: String?
+    var message: String?
     private var autoConnectRunning = false
     private var autoConnectRequested = false
 
     private var observer: (@Sendable (Snapshot) -> Void)?
     private var lastPublished: Snapshot?
+
+    // Virtual Devices (stage 2)
+    /// adb's `emulator-NNNN` connections.
+    var emulatorConnections: [AdbConnection] = []
+    /// AVD names of running emulators, by `emulatorKey(_:)`.
+    var emulatorNames: [String: String] = [:]
+    /// From `emulator -list-avds`.
+    var avds: [String] = []
+    var startingEmulators: Set<String> = []
+    var stoppingEmulators: Set<String> = []
+    var simulators: [SimulatorRow] = []
+    var simulatorsAvailable: Bool?
+    /// A state to show for a simulator while droidbar boots or shuts it down, by UDID.
+    var simulatorTransitions: [String: String] = [:]
+
+    // Port Reverses (stage 2)
+    /// `adb reverse --list` per adb transport name, read on each refresh.
+    var activeReverses: [String: [ReverseRule]] = [:]
 
     public init(configFile: ConfigFile, environment: Environment = Environment()) {
         self.env = environment
@@ -70,7 +89,7 @@ public actor DeviceManager {
         makeSnapshot()
     }
 
-    private func publish() {
+    func publish() {
         let snapshot = makeSnapshot()
         guard snapshot != lastPublished else { return }
         lastPublished = snapshot
@@ -81,18 +100,22 @@ public actor DeviceManager {
 
     /// Launch: read settings, find running scrcpy windows, query adb, Auto-connect.
     public func start() async {
+        await menuOpened()
+    }
+
+    /// The menu opened: re-read settings, query adb and the Virtual Devices side by side (a slow
+    /// simctl never holds back the Device rows), then Auto-connect.
+    public func menuOpened() async {
         reloadConfig()
-        await refresh()
-        await detectRunningMirrors()
+        async let devices: Void = refreshDevicesAndMirrors()
+        async let virtual: Void = refreshVirtualDevices()
+        _ = await (devices, virtual)
         await autoConnect()
     }
 
-    /// The menu opened: re-read settings, query adb, Auto-connect in the background.
-    public func menuOpened() async {
-        reloadConfig()
+    private func refreshDevicesAndMirrors() async {
         await refresh()
         await detectRunningMirrors()
-        await autoConnect()
     }
 
     /// Wake or network change: the user's earlier Disconnect no longer holds back Auto-connect.
@@ -127,9 +150,10 @@ public actor DeviceManager {
             publish()
             return
         }
-        connections = AdbParser.parseDevices(result.stdout).filter { !$0.isEmulator }
+        setConnections(AdbParser.parseDevices(result.stdout))
         let ids = Set(connections.map(\.id))
         properties = properties.filter { ids.contains($0.key) }
+        await nameEmulators(adb: adb)
 
         for connection in connections where connection.state.isOnline && properties[connection.id] == nil {
             let identify = await env.runner.run(adb, ["-s", connection.id, "shell", AdbParser.identifyScript], timeout: .seconds(8))
@@ -139,14 +163,22 @@ public actor DeviceManager {
         }
         publish()
 
-        guard env.allowsChanges else { return }
-        rememberConnectedDevices()
-        await keepOneConnectionPerDevice(adb: adb)
-        await applyPinnedPorts(adb: adb)
+        if env.allowsChanges {
+            rememberConnectedDevices()
+            await keepOneConnectionPerDevice(adb: adb)
+            await applyPinnedPorts(adb: adb)
+        }
+        // Reads active reverses everywhere; applies missing ones only when changes are allowed.
+        await syncPortReverses(adb: adb)
         publish()
     }
 
-    private func serial(of connection: AdbConnection) -> String? {
+    private func setConnections(_ all: [AdbConnection]) {
+        connections = all.filter { !$0.isEmulator }
+        emulatorConnections = all.filter(\.isEmulator)
+    }
+
+    func serial(of connection: AdbConnection) -> String? {
         properties[connection.id]?.serial ?? connection.serialHint
     }
 
@@ -182,7 +214,7 @@ public actor DeviceManager {
     private func reloadConnections(adb: URL) async {
         let result = await env.runner.run(adb, ["devices", "-l"], timeout: .seconds(8))
         guard result.succeeded else { return }
-        connections = AdbParser.parseDevices(result.stdout).filter { !$0.isEmulator }
+        setConnections(AdbParser.parseDevices(result.stdout))
     }
 
     /// Pinned Port: when on, and the Device is Connected another way but not listening on 5555,
@@ -410,7 +442,7 @@ public actor DeviceManager {
         publish()
     }
 
-    private func knownIDAfterConnect(pendingID: DeviceID) -> DeviceID? {
+    func knownIDAfterConnect(pendingID: DeviceID) -> DeviceID? {
         guard pendingID.hasPrefix("pending:") else { return nil }
         let ip = String(pendingID.dropFirst("pending:".count))
         return configManager.config.devices.first { $0.lastIP == ip && !$0.isPending }?.id
@@ -536,14 +568,14 @@ public actor DeviceManager {
 
     /// Connections that belong to a configured Device: by identified serial, by the serial in the
     /// transport name, or (for connections not yet identified) by IP.
-    private func connectionsFor(_ id: DeviceID) -> [AdbConnection] {
+    func connectionsFor(_ id: DeviceID) -> [AdbConnection] {
         guard let device = configManager.config.device(id) else {
             return connections.filter { "adb:" + $0.id == id }
         }
         return connections.filter { belongs($0, to: device) }
     }
 
-    private func belongs(_ connection: AdbConnection, to device: DeviceConfig) -> Bool {
+    func belongs(_ connection: AdbConnection, to device: DeviceConfig) -> Bool {
         if let serial = serial(of: connection) {
             if let mine = device.serial { return serial == mine }
             // A Pending Device has no serial: an identified connection on its IP is not it once
@@ -554,7 +586,7 @@ public actor DeviceManager {
         return ip == device.lastIP
     }
 
-    private func isConnected(_ device: DeviceConfig) -> Bool {
+    func isConnected(_ device: DeviceConfig) -> Bool {
         connections.contains { $0.state.isOnline && belongs($0, to: device) }
     }
 
@@ -586,7 +618,8 @@ public actor DeviceManager {
             }
             let props = best.flatMap { properties[$0.id] }
             let kind = device.kind ?? props?.kind ?? device.detectedKind ?? .phone
-            rows.append(DeviceRow(
+            let active = best.flatMap { activeReverses[$0.id] } ?? []
+            var row = DeviceRow(
                 id: device.id,
                 name: device.displayName,
                 serial: device.serial,
@@ -604,7 +637,9 @@ public actor DeviceManager {
                 overrides: device.overrides,
                 lastUsed: device.lastUsed,
                 mirroringPID: session?.pid
-            ))
+            )
+            row.portReverses = PortReverses.rows(shared: config.portReverses, own: device.portReverses, active: active)
+            rows.append(row)
         }
 
         // Connections adb sees that no configured Device claims (not yet identified, or
@@ -619,7 +654,7 @@ public actor DeviceManager {
             case .unauthorized, .authorizing: .unauthorized
             default: .offline
             }
-            rows.append(DeviceRow(
+            var row = DeviceRow(
                 id: "adb:" + best.id,
                 name: props?.model ?? best.model?.replacingOccurrences(of: "_", with: " ") ?? key,
                 serial: props?.serial ?? best.serialHint,
@@ -637,10 +672,12 @@ public actor DeviceManager {
                 overrides: MirrorOverrides(),
                 lastUsed: nil,
                 mirroringPID: nil
-            ))
+            )
+            row.portReverses = PortReverses.rows(shared: config.portReverses, own: [], active: activeReverses[best.id] ?? [])
+            rows.append(row)
         }
 
-        return Snapshot(
+        var snapshot = Snapshot(
             configPath: configManager.file.url.path,
             configProblem: configManager.problem,
             tools: Tool.allCases.map { ToolStatus(tool: $0, path: tools[$0], installHint: $0.installHint) },
@@ -649,5 +686,15 @@ public actor DeviceManager {
             activity: activity,
             message: message
         )
+        snapshot.emulators = emulatorRows(shared: config.portReverses)
+        snapshot.simulators = simulators.map { sim in
+            var sim = sim
+            if let state = simulatorTransitions[sim.udid] { sim.state = state }
+            return sim
+        }
+        snapshot.simulatorsAvailable = simulatorsAvailable
+        snapshot.sharedPortReverses = config.portReverses
+        snapshot.customCommands = config.customCommands
+        return snapshot
     }
 }

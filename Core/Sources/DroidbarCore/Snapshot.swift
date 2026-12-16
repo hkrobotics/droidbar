@@ -52,6 +52,8 @@ public struct DeviceRow: Codable, Sendable, Equatable, Identifiable {
     public var overrides: MirrorOverrides
     public var lastUsed: Date?
     public var mirroringPID: Int32?
+    /// The shared and own Port Reverses, and any other active ones.
+    public var portReverses: [PortReverseRow] = []
 
     public var statusText: String {
         if status == .connected, let route { return "Connected (\(route.label))" }
@@ -77,6 +79,15 @@ public struct Snapshot: Codable, Sendable, Equatable {
     public var activity: String?
     /// The last thing that went wrong, shown until the next action.
     public var message: String?
+    /// Android emulators (AVDs), sorted by name.
+    public var emulators: [EmulatorRow] = []
+    /// iOS simulators, grouped by runtime.
+    public var simulators: [SimulatorRow] = []
+    /// Nil until simctl has answered once; false when Xcode's simctl is not available.
+    public var simulatorsAvailable: Bool? = nil
+    /// The shared Port Reverse list.
+    public var sharedPortReverses: [Int] = []
+    public var customCommands: [CustomCommand] = []
 
     public var anyConnected: Bool { devices.contains { $0.status.isConnected } }
     public var anyMirroring: Bool { devices.contains { $0.status == .mirroring } }

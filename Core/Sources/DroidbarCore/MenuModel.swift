@@ -25,6 +25,19 @@ public enum MenuAction: Hashable, Sendable {
     case scanNetwork
     case openConfigFile
     case quit
+    // Stage 2
+    /// Opens the Pair window for the Device.
+    case pair(DeviceID)
+    case startEmulator(String, EmulatorStartMode)
+    case stopEmulator(String)
+    case simulator(String, SimulatorAction)
+    case copyUDID(String)
+    /// Prompts for a port and adds it to the Device's own list (nil: the shared list).
+    case addPortReverse(DeviceID?)
+    /// Removes a port from the Device's own list (nil: the shared list).
+    case removePortReverse(DeviceID?, port: Int)
+    /// Runs the Custom Command at this index in the config file.
+    case runCustomCommand(index: Int, CommandSubject)
 }
 
 /// One menu row, independent of AppKit.
@@ -87,6 +100,8 @@ public enum MenuBuilder {
         let warnings = warningsSection(snapshot)
         if !warnings.isEmpty { sections.append(warnings) }
         sections.append(devicesSection(snapshot))
+        let virtual = virtualDevicesSection(snapshot)
+        if !virtual.isEmpty { sections.append(virtual) }
         sections.append(actionsSection(snapshot))
         sections.append(appSection(snapshot))
         return Array(sections.joined(separator: [MenuEntry.separator]))
@@ -187,10 +202,118 @@ public enum MenuBuilder {
             .item(MenuItemModel(kind.label, action: .setKind(id, kind), checked: device.kindOverridden && device.kind == kind))
         }
         rows.append(.item(MenuItemModel("Kind", detail: device.kind.label, children: kindRows)))
+        rows.append(portReversesItem(device.portReverses, owner: id, canAdd: true))
+        if let commands = customCommandsItem(snapshot, .device(id)) { rows.append(commands) }
         rows.append(.separator)
         rows.append(.item(MenuItemModel("Rename…", action: .rename(id))))
+        // Always present so a change of status keeps the shape; a Connected Device needs no pairing.
+        rows.append(.item(MenuItemModel("Pair…", action: .pair(id), enabled: adb && !device.status.isConnected)))
         rows.append(.item(MenuItemModel("Forget", action: .forget(id))))
         return rows
+    }
+
+    /// "Port Reverses ▸": each wanted or active reverse, checked when active. A Device's own
+    /// entries are removed by clicking them; shared ones are edited from the bottom section.
+    static func portReversesItem(_ reverses: [PortReverseRow], owner: DeviceID?, canAdd: Bool) -> MenuEntry {
+        var children: [MenuEntry] = reverses.map { r in
+            let removable = r.source == .device && owner != nil
+            let detail: String = switch r.source {
+            case .shared: "shared"
+            case .device: "this device"
+            case .other: "set elsewhere"
+            }
+            return .item(MenuItemModel(r.title, detail: detail,
+                                       action: removable ? .removePortReverse(owner, port: r.devicePort) : nil,
+                                       checked: r.active, enabled: removable))
+        }
+        if children.isEmpty { children.append(.note("None")) }
+        if canAdd {
+            children.append(.separator)
+            children.append(.item(MenuItemModel("Add Port…", action: .addPortReverse(owner))))
+        }
+        let active = reverses.filter(\.active).count
+        return .item(MenuItemModel("Port Reverses", detail: active > 0 ? "\(active)" : nil, children: children))
+    }
+
+    /// "Custom Commands ▸" with the commands whose target matches, or nil when none do.
+    static func customCommandsItem(_ snapshot: Snapshot, _ subject: CommandSubject) -> MenuEntry? {
+        let indices = CustomCommand.matching(snapshot.customCommands, subject)
+        guard !indices.isEmpty else { return nil }
+        let children: [MenuEntry] = indices.map { i in
+            .item(MenuItemModel(snapshot.customCommands[i].name, action: .runCustomCommand(index: i, subject)))
+        }
+        return .item(MenuItemModel("Custom Commands", children: children))
+    }
+
+    // MARK: Virtual Devices
+
+    /// The "Virtual Devices" header, emulators, recent simulators and "More simulators ▸". A missing
+    /// emulator or Xcode becomes one disabled hint row instead of its part.
+    static func virtualDevicesSection(_ snapshot: Snapshot) -> [MenuEntry] {
+        var rows: [MenuEntry] = []
+        if snapshot.has(.emulator) {
+            rows += snapshot.emulators.map { emulatorRow($0, snapshot: snapshot) }
+        } else {
+            rows.append(.item(MenuItemModel(Tool.emulator.installHint, enabled: false, indented: true)))
+        }
+        switch snapshot.simulatorsAvailable {
+        case true?:
+            let (recent, more) = SimulatorList.split(snapshot.simulators)
+            rows += recent.map { simulatorRow($0, snapshot: snapshot, indented: true) }
+            if !more.isEmpty {
+                var children: [MenuEntry] = []
+                for group in more {
+                    children.append(.note(group.runtime))
+                    children += group.simulators.map { simulatorRow($0, snapshot: snapshot, indented: true) }
+                }
+                rows.append(.item(MenuItemModel("More simulators", indented: true, children: children)))
+            }
+        case false?:
+            rows.append(.item(MenuItemModel("iOS simulators need Xcode. Install it from the App Store",
+                                            enabled: false, indented: true)))
+        case nil:
+            break
+        }
+        guard !rows.isEmpty else { return [] }
+        return [.note("Virtual Devices")] + rows
+    }
+
+    static func emulatorRow(_ emulator: EmulatorRow, snapshot: Snapshot) -> MenuEntry {
+        let name = emulator.name
+        let stopped = emulator.status == .stopped
+        let running = emulator.status == .running
+        let adb = snapshot.has(.adb)
+        var children: [MenuEntry] = [
+            .note(["Android emulator", emulator.adbSerial].compactMap { $0 }.joined(separator: " · ")),
+            .item(MenuItemModel("Start", action: .startEmulator(name, .normal), enabled: stopped)),
+            .item(MenuItemModel("Cold Boot", action: .startEmulator(name, .coldBoot), enabled: stopped)),
+            .item(MenuItemModel("Stop", action: .stopEmulator(name), enabled: running && adb)),
+            .separator,
+            portReversesItem(emulator.portReverses, owner: nil, canAdd: false),
+        ]
+        if let commands = customCommandsItem(snapshot, .emulator(name)) { children.append(commands) }
+        children += [.separator, .item(MenuItemModel("Wipe Data…", action: .startEmulator(name, .wipeData), enabled: stopped))]
+        let detail: String? = switch emulator.status {
+        case .running: "▶ Running"
+        case .stopped: nil
+        default: emulator.status.label
+        }
+        return .item(MenuItemModel(name, detail: detail, indented: true, children: children))
+    }
+
+    static func simulatorRow(_ sim: SimulatorRow, snapshot: Snapshot, indented: Bool) -> MenuEntry {
+        let udid = sim.udid
+        var children: [MenuEntry] = [
+            .note("\(sim.runtime) · \(sim.state)"),
+            .item(MenuItemModel("Boot", action: .simulator(udid, .boot), enabled: sim.isShutdown)),
+            .item(MenuItemModel("Shut Down", action: .simulator(udid, .shutDown), enabled: sim.isBooted)),
+            .item(MenuItemModel("Open Simulator", action: .simulator(udid, .open))),
+            .item(MenuItemModel("Copy UDID", action: .copyUDID(udid))),
+        ]
+        if let commands = customCommandsItem(snapshot, .simulator(udid)) { children.append(commands) }
+        children += [.separator, .item(MenuItemModel("Erase…", action: .simulator(udid, .erase), enabled: sim.isShutdown))]
+        let detail: String? = sim.isBooted ? "▶ Booted" : sim.isShutdown ? nil : sim.state + "…"
+        return .item(MenuItemModel(sim.name, detail: detail, indented: indented, children: children))
     }
 
     static func actionsSection(_ snapshot: Snapshot) -> [MenuEntry] {
@@ -206,8 +329,20 @@ public enum MenuBuilder {
 
     static func appSection(_ snapshot: Snapshot) -> [MenuEntry] {
         [
+            sharedPortReversesItem(snapshot),
             .item(MenuItemModel("Open Config File", action: .openConfigFile)),
             .item(MenuItemModel("Quit Droidbar", action: .quit)),
         ]
+    }
+
+    /// "Shared Port Reverses ▸": click a port to remove it, or add one.
+    static func sharedPortReversesItem(_ snapshot: Snapshot) -> MenuEntry {
+        var children: [MenuEntry] = snapshot.sharedPortReverses.map { port in
+            .item(MenuItemModel("tcp:\(port)", detail: "click to remove", action: .removePortReverse(nil, port: port), checked: true))
+        }
+        if children.isEmpty { children.append(.note("None. Applied to every Device and running emulator")) }
+        children.append(.separator)
+        children.append(.item(MenuItemModel("Add Shared Port Reverse…", action: .addPortReverse(nil))))
+        return .item(MenuItemModel("Shared Port Reverses", children: children))
     }
 }
