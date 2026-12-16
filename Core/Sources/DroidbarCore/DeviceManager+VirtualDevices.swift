@@ -89,8 +89,12 @@ extension DeviceManager {
                 status = startingEmulators.contains(name) ? .starting : .stopped
             }
             let active = connection.flatMap { activeReverses[$0.id] } ?? []
-            return EmulatorRow(name: name, status: status, adbSerial: connection?.id,
-                               portReverses: PortReverses.rows(shared: shared, own: [], active: active))
+            let session = sessions[.emulator(name)]
+            var row = EmulatorRow(name: name, status: status, adbSerial: connection?.id,
+                                  portReverses: PortReverses.rows(shared: shared, own: [], active: active),
+                                  isMirroring: session != nil, isRecording: session?.recordingPath != nil)
+            row.isStopping = session?.stopRequested == true
+            return row
         }
     }
 

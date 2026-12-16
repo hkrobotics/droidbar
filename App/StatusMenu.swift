@@ -91,6 +91,7 @@ final class StatusMenu: NSMenu, NSMenuDelegate {
         item.state = model.checked ? .on : .off
         item.isEnabled = model.enabled
         item.indentationLevel = model.indented ? 1 : 0
+        if item.keyEquivalent != model.keyEquivalent { item.keyEquivalent = model.keyEquivalent }
         if let action = model.action {
             item.target = self
             item.action = #selector(itemChosen(_:))

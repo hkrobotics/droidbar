@@ -87,7 +87,7 @@ public struct MirrorOverrides: Codable, Sendable, Equatable {
 }
 
 /// Where a Custom Command appears (stage 2).
-public enum CommandTarget: String, Codable, Sendable {
+public enum CommandTarget: String, Codable, Sendable, CaseIterable {
     case devices
     case emulators
     case simulators

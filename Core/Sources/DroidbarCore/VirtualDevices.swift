@@ -27,14 +27,23 @@ public struct EmulatorRow: Codable, Sendable, Equatable, Identifiable {
     /// `emulator-NNNN` while it runs.
     public var adbSerial: String?
     public var portReverses: [PortReverseRow]
+    /// A scrcpy session droidbar started (or found) is running for it.
+    public var isMirroring: Bool
+    /// That session is recording to a file.
+    public var isRecording: Bool
+    /// Stop was chosen and scrcpy has not exited yet.
+    public var isStopping = false
 
     public var id: String { name }
 
-    public init(name: String, status: EmulatorStatus, adbSerial: String? = nil, portReverses: [PortReverseRow] = []) {
+    public init(name: String, status: EmulatorStatus, adbSerial: String? = nil, portReverses: [PortReverseRow] = [],
+                isMirroring: Bool = false, isRecording: Bool = false) {
         self.name = name
         self.status = status
         self.adbSerial = adbSerial
         self.portReverses = portReverses
+        self.isMirroring = isMirroring
+        self.isRecording = isRecording
     }
 }
 

@@ -23,7 +23,7 @@ public enum MenuAction: Hashable, Sendable {
     case stopAllMirroring
     case addDeviceByIP
     case scanNetwork
-    case openConfigFile
+    case openSettings
     case quit
     // Stage 2
     /// Opens the Pair window for the Device.
@@ -38,6 +38,15 @@ public enum MenuAction: Hashable, Sendable {
     case removePortReverse(DeviceID?, port: Int)
     /// Runs the Custom Command at this index in the config file.
     case runCustomCommand(index: Int, CommandSubject)
+    // Stage 3
+    /// Copies the screen to the clipboard as PNG.
+    case screenshot(AndroidTarget)
+    /// Starts a recording with the default Profile.
+    case record(AndroidTarget)
+    /// Ends the recording gracefully, so the file is finalized.
+    case stopRecording(AndroidTarget)
+    case mirrorEmulator(String)
+    case stopEmulatorMirroring(String)
 }
 
 /// One menu row, independent of AppKit.
@@ -51,9 +60,13 @@ public struct MenuItemModel: Equatable, Sendable {
     public var bold: Bool
     public var indented: Bool
     public var children: [MenuEntry]?
+    /// A key equivalent with ⌘ (for example "," for Settings…).
+    public var keyEquivalent: String
 
     public init(_ title: String, detail: String? = nil, action: MenuAction? = nil, checked: Bool = false,
-                enabled: Bool = true, bold: Bool = false, indented: Bool = false, children: [MenuEntry]? = nil) {
+                enabled: Bool = true, bold: Bool = false, indented: Bool = false, children: [MenuEntry]? = nil,
+                keyEquivalent: String = "") {
+        self.keyEquivalent = keyEquivalent
         self.title = title
         self.detail = detail
         self.action = action
@@ -137,7 +150,7 @@ public enum MenuBuilder {
 
     static func statusDetail(_ device: DeviceRow) -> String {
         switch device.status {
-        case .mirroring: "● " + device.statusText
+        case .mirroring: device.isRecording ? "● Recording" : "● " + device.statusText
         case .connected: "● " + device.statusText
         case .pending: device.statusText
         default: "○ " + device.statusText
@@ -162,13 +175,16 @@ public enum MenuBuilder {
             rows.append(.item(MenuItemModel("Connect", action: .connect(id),
                                             enabled: adb && device.address != nil && device.status != .connecting)))
         }
+        rows.append(.item(MenuItemModel("Screenshot to Clipboard", action: .screenshot(.device(id)),
+                                        enabled: adb && device.status.isConnected)))
 
         guard device.isRemembered else { return rows }
 
         // Mirroring
         rows.append(.separator)
         // Always present so a change of status keeps the menu's shape and open submenus stay open.
-        rows.append(.item(MenuItemModel("Stop Mirroring", action: .stopMirroring(id), enabled: device.status == .mirroring)))
+        rows.append(.item(MenuItemModel(device.isStopping ? "Stopping…" : "Stop Mirroring", action: .stopMirroring(id),
+                                        enabled: device.status == .mirroring && !device.isStopping)))
         let profileRows: [MenuEntry] = snapshot.profiles.map { name in
             .item(MenuItemModel(name, action: .mirror(id, profile: name), checked: name == device.defaultProfile,
                                 enabled: scrcpy && adb))
@@ -177,6 +193,8 @@ public enum MenuBuilder {
             .item(MenuItemModel(name, action: .setDefaultProfile(id, profile: name), checked: name == device.defaultProfile))
         }
         rows.append(.item(MenuItemModel("Mirror with", enabled: scrcpy && adb, children: profileRows)))
+        rows.append(recordItem(.device(id), recording: device.isRecording, stopping: device.isStopping,
+                               canStart: scrcpy && adb && device.status != .mirroring && device.status != .connecting))
         rows.append(.item(MenuItemModel("Default Profile", children: defaultRows)))
 
         let o = device.overrides
@@ -210,6 +228,16 @@ public enum MenuBuilder {
         rows.append(.item(MenuItemModel("Pair…", action: .pair(id), enabled: adb && !device.status.isConnected)))
         rows.append(.item(MenuItemModel("Forget", action: .forget(id))))
         return rows
+    }
+
+    /// "Record" or, while recording, "Stop Recording". One row either way, so the menu keeps its shape.
+    /// scrcpy may take a while to finish the file after Stop, so the row says so meanwhile.
+    static func recordItem(_ target: AndroidTarget, recording: Bool, stopping: Bool, canStart: Bool) -> MenuEntry {
+        switch (recording, stopping) {
+        case (true, true): .item(MenuItemModel("Finishing Recording…", enabled: false))
+        case (true, false): .item(MenuItemModel("Stop Recording", detail: "● REC", action: .stopRecording(target)))
+        default: .item(MenuItemModel("Record", action: .record(target), enabled: canStart))
+        }
     }
 
     /// "Port Reverses ▸": each wanted or active reverse, checked when active. A Device's own
@@ -289,12 +317,20 @@ public enum MenuBuilder {
             .item(MenuItemModel("Cold Boot", action: .startEmulator(name, .coldBoot), enabled: stopped)),
             .item(MenuItemModel("Stop", action: .stopEmulator(name), enabled: running && adb)),
             .separator,
+            .item(MenuItemModel("Mirror", action: .mirrorEmulator(name),
+                                enabled: running && adb && snapshot.has(.scrcpy) && !emulator.isMirroring)),
+            .item(MenuItemModel(emulator.isStopping ? "Stopping…" : "Stop Mirroring", action: .stopEmulatorMirroring(name),
+                                enabled: emulator.isMirroring && !emulator.isStopping)),
+            recordItem(.emulator(name), recording: emulator.isRecording, stopping: emulator.isStopping,
+                       canStart: running && adb && snapshot.has(.scrcpy) && !emulator.isMirroring),
+            .item(MenuItemModel("Screenshot to Clipboard", action: .screenshot(.emulator(name)), enabled: running && adb)),
+            .separator,
             portReversesItem(emulator.portReverses, owner: nil, canAdd: false),
         ]
         if let commands = customCommandsItem(snapshot, .emulator(name)) { children.append(commands) }
         children += [.separator, .item(MenuItemModel("Wipe Data…", action: .startEmulator(name, .wipeData), enabled: stopped))]
         let detail: String? = switch emulator.status {
-        case .running: "▶ Running"
+        case .running: emulator.isRecording ? "● Recording" : emulator.isMirroring ? "● Mirroring" : "▶ Running"
         case .stopped: nil
         default: emulator.status.label
         }
@@ -330,7 +366,7 @@ public enum MenuBuilder {
     static func appSection(_ snapshot: Snapshot) -> [MenuEntry] {
         [
             sharedPortReversesItem(snapshot),
-            .item(MenuItemModel("Open Config File", action: .openConfigFile)),
+            .item(MenuItemModel("Settings…", action: .openSettings, keyEquivalent: ",")),
             .item(MenuItemModel("Quit Droidbar", action: .quit)),
         ]
     }

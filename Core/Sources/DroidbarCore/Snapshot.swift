@@ -52,6 +52,10 @@ public struct DeviceRow: Codable, Sendable, Equatable, Identifiable {
     public var overrides: MirrorOverrides
     public var lastUsed: Date?
     public var mirroringPID: Int32?
+    /// The Mirroring session is recording to a file.
+    public var isRecording = false
+    /// Stop was chosen and scrcpy has not exited yet.
+    public var isStopping = false
     /// The shared and own Port Reverses, and any other active ones.
     public var portReverses: [PortReverseRow] = []
 
@@ -90,7 +94,7 @@ public struct Snapshot: Codable, Sendable, Equatable {
     public var customCommands: [CustomCommand] = []
 
     public var anyConnected: Bool { devices.contains { $0.status.isConnected } }
-    public var anyMirroring: Bool { devices.contains { $0.status == .mirroring } }
+    public var anyMirroring: Bool { devices.contains { $0.status == .mirroring } || emulators.contains(where: \.isMirroring) }
 
     public func tool(_ tool: Tool) -> ToolStatus? { tools.first { $0.tool == tool } }
     public func has(_ tool: Tool) -> Bool { self.tool(tool)?.path != nil }

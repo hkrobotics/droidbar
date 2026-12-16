@@ -27,6 +27,15 @@ public actor DeviceManager {
     struct MirrorSession: Equatable {
         var pid: Int32
         var adbSerial: String?
+        /// The Profile it was started with; nil for a session found running.
+        var profile: String?
+        /// The file a recording session writes.
+        var recordingPath: String?
+        var startedAt: ContinuousClock.Instant = .now
+        /// Which automatic restart started it (0: the user did).
+        var restartAttempt = 0
+        /// Stop Mirroring was chosen: its exit never restarts it.
+        var stopRequested = false
     }
 
     let env: Environment
@@ -39,7 +48,11 @@ public actor DeviceManager {
     var connections: [AdbConnection] = []
     /// Identification results by adb transport name.
     private var properties: [String: DeviceProperties] = [:]
-    private var sessions: [DeviceID: MirrorSession] = [:]
+    var sessions: [AndroidTarget: MirrorSession] = [:]
+    /// Restarts waiting for their delay, by the attempt number they will make.
+    var pendingRestarts: [AndroidTarget: Int] = [:]
+    let restartPolicy: MirrorRestartPolicy
+    var eventHandler: (@Sendable (ManagerEvent) -> Void)?
     private var connecting: Set<DeviceID> = []
     var notPaired: Set<DeviceID> = []
     /// Devices the user disconnected: not Auto-connected again until wake or network change.
@@ -72,8 +85,10 @@ public actor DeviceManager {
     /// `adb reverse --list` per adb transport name, read on each refresh.
     var activeReverses: [String: [ReverseRule]] = [:]
 
-    public init(configFile: ConfigFile, environment: Environment = Environment()) {
+    public init(configFile: ConfigFile, environment: Environment = Environment(),
+                restartPolicy: MirrorRestartPolicy = MirrorRestartPolicy()) {
         self.env = environment
+        self.restartPolicy = restartPolicy
         self.configManager = ConfigManager(file: configFile, mode: environment.allowsChanges ? .readWrite : .createOnly)
         self.tools = environment.resolver.resolveAll(configManager.config.tools)
     }
@@ -83,6 +98,11 @@ public actor DeviceManager {
     /// Called with each new Snapshot that differs from the last one.
     public func setObserver(_ observer: (@Sendable (Snapshot) -> Void)?) {
         self.observer = observer
+    }
+
+    /// Called with things the app should tell the user about outside the menu.
+    public func setEventHandler(_ handler: (@Sendable (ManagerEvent) -> Void)?) {
+        eventHandler = handler
     }
 
     public func snapshot() -> Snapshot {
@@ -384,24 +404,37 @@ public actor DeviceManager {
     /// Clicking a Device row: connect then mirror, or mirror. Returns the scrcpy pid to bring
     /// to the front when the Device is already Mirroring.
     public func primaryAction(_ id: DeviceID) async -> Int32? {
-        if let session = sessions[id] { return session.pid }
+        if let session = sessions[.device(id)] { return session.pid }
         await mirror(id, profile: nil)
         return nil
     }
 
-    public func mirroringPID(_ id: DeviceID) -> Int32? { sessions[id]?.pid }
+    public func mirroringPID(_ id: DeviceID) -> Int32? { sessions[.device(id)]?.pid }
 
     /// Starts scrcpy for the Device with the named Profile (nil: its default), connecting first
     /// if needed.
     public func mirror(_ id: DeviceID, profile profileName: String?) async {
-        guard env.allowsChanges else { return }
-        guard let adb = tools.url(.adb), let scrcpy = tools.url(.scrcpy) else {
+        pendingRestarts[.device(id)] = nil
+        await startDeviceSession(id, profile: profileName, recording: false, restartAttempt: 0)
+    }
+
+    /// Records the Device with its default Profile into the recordings folder.
+    public func record(_ id: DeviceID) async {
+        pendingRestarts[.device(id)] = nil
+        await startDeviceSession(id, profile: nil, recording: true, restartAttempt: 0)
+    }
+
+    /// Connects if needed, then starts scrcpy. Returns false when nothing was started.
+    @discardableResult
+    func startDeviceSession(_ id: DeviceID, profile profileName: String?, recording: Bool, restartAttempt: Int) async -> Bool {
+        guard env.allowsChanges else { return false }
+        guard tools.url(.adb) != nil, tools.url(.scrcpy) != nil else {
             message = "Mirroring needs adb and scrcpy"
             publish()
-            return
+            return false
         }
-        guard sessions[id] == nil else { return }
-        message = nil
+        guard sessions[.device(id)] == nil else { return false }
+        if restartAttempt == 0 { message = nil }
         if configManager.config.device(id).map(isConnected) != true {
             await connect(id, userInitiated: true)
         }
@@ -411,35 +444,64 @@ public actor DeviceManager {
               let connection = ConnectionChooser.choose(connectionsFor(resolvedID)).keep
         else {
             publish()
-            return
+            return false
         }
-        guard sessions[resolvedID] == nil else { return }
         let config = configManager.config
         guard let profile = profileName.flatMap(config.profile(named:)) ?? config.defaultProfile(for: device) else {
             message = "No Profiles in the config file"
             publish()
-            return
+            return false
         }
-        let args = ScrcpyArguments.build(profile: profile, overrides: device.overrides, context: .init(
-            nickname: device.displayName, adbSerial: connection.id, recordingsFolder: config.recordingsFolder))
+        let started = launch(.device(resolvedID), adbSerial: connection.id, name: device.displayName, profile: profile,
+                             overrides: device.overrides, recording: recording, restartAttempt: restartAttempt)
+        if started { touch(resolvedID) }
+        publish()
+        return started
+    }
+
+    /// Spawns scrcpy for an adb connection and tracks it. Sets `message` on failure.
+    func launch(_ target: AndroidTarget, adbSerial: String, name: String, profile: Profile, overrides: MirrorOverrides,
+                recording: Bool, restartAttempt: Int) -> Bool {
+        guard sessions[target] == nil, let adb = tools.url(.adb), let scrcpy = tools.url(.scrcpy) else { return false }
+        let config = configManager.config
+        let context = ScrcpyArguments.Context(nickname: name, adbSerial: adbSerial, recordingsFolder: config.recordingsFolder)
+        let args = recording
+            ? ScrcpyArguments.buildRecording(profile: profile, overrides: overrides, context: context,
+                                             path: RecordingPath.make(folder: config.recordingsFolder, name: name))
+            : ScrcpyArguments.build(profile: profile, overrides: overrides, context: context)
+        let recordingPath = RecordingPath.recordedFile(in: args)
         if let folder = ScrcpyArguments.recordingDirectory(in: args) {
-            try? FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            do {
+                try FileManager.default.createDirectory(atPath: folder, withIntermediateDirectories: true)
+            } catch {
+                message = "Could not create \(folder): \(error.localizedDescription)"
+                return false
+            }
         }
         var environment = ProcessInfo.processInfo.environment
         environment["ADB"] = adb.path
         let logFile = env.logDirectory.map { dir -> URL in
             try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            return dir.appendingPathComponent("scrcpy-\(ScrcpyArguments.fileSafe(resolvedID)).log")
+            return dir.appendingPathComponent("scrcpy-\(ScrcpyArguments.fileSafe(Self.logName(target))).log")
         }
         do {
             let pid = try DetachedProcess.spawn(scrcpy, arguments: args, environment: environment, logFile: logFile)
             log.info("scrcpy \(pid) started with \(args.joined(separator: " "), privacy: .private)")
-            track(pid: pid, for: resolvedID, adbSerial: connection.id)
-            touch(resolvedID)
+            track(pid: pid, for: target, session: MirrorSession(pid: pid, adbSerial: adbSerial, profile: profile.name,
+                                                                recordingPath: recordingPath, restartAttempt: restartAttempt))
+            eventHandler?(.sessionStarted(name: name, pid: pid, attempt: restartAttempt))
+            return true
         } catch {
             message = "Could not start scrcpy: \(error)"
+            return false
         }
-        publish()
+    }
+
+    static func logName(_ target: AndroidTarget) -> String {
+        switch target {
+        case let .device(id): id
+        case let .emulator(avd): "emulator-" + avd
+        }
     }
 
     func knownIDAfterConnect(pendingID: DeviceID) -> DeviceID? {
@@ -450,17 +512,32 @@ public actor DeviceManager {
 
     /// Mirrors every Connected Device that is not Mirroring, with its default Profile.
     public func mirrorAll() async {
-        let ids = configManager.config.devices.filter { isConnected($0) && sessions[$0.id] == nil }.map(\.id)
+        let ids = configManager.config.devices.filter { isConnected($0) && sessions[.device($0.id)] == nil }.map(\.id)
         for id in ids { await mirror(id, profile: nil) }
     }
 
     public func stopMirroring(_ id: DeviceID) {
-        guard let session = sessions[id] else { return }
+        stop(.device(id))
+    }
+
+    /// Ends a session with SIGTERM, which scrcpy handles like closing its window: a recording is
+    /// finalized, and the exit status is 0. Also cancels a restart that is waiting.
+    public func stop(_ target: AndroidTarget) {
+        pendingRestarts[target] = nil
+        guard var session = sessions[target] else {
+            publish()
+            return
+        }
+        session.stopRequested = true
+        sessions[target] = session
         kill(session.pid, SIGTERM)
+        publish()
     }
 
     public func stopAllMirroring() {
-        for session in sessions.values { kill(session.pid, SIGTERM) }
+        pendingRestarts.removeAll()
+        for target in sessions.keys { stop(target) }
+        publish()
     }
 
     /// Finds scrcpy processes already running (for example from before droidbar launched) and
@@ -470,10 +547,20 @@ public actor DeviceManager {
         guard ps.succeeded else { return }
         let tracked = Set(sessions.values.map(\.pid))
         for process in ScrcpyProcessParser.parse(ps.stdout) where !tracked.contains(process.pid) {
-            guard let id = deviceID(forAdbSerial: process.adbSerial) else { continue }
-            if sessions[id] == nil { track(pid: process.pid, for: id, adbSerial: process.adbSerial) }
+            guard let target = target(forAdbSerial: process.adbSerial) else { continue }
+            if sessions[target] == nil {
+                track(pid: process.pid, for: target, session: MirrorSession(pid: process.pid, adbSerial: process.adbSerial))
+            }
         }
         publish()
+    }
+
+    private func target(forAdbSerial adbSerial: String?) -> AndroidTarget? {
+        if let adbSerial, let emulator = emulatorConnections.first(where: { $0.id == adbSerial }),
+           let avd = emulatorNames[emulatorKey(emulator)] {
+            return .emulator(avd)
+        }
+        return deviceID(forAdbSerial: adbSerial).map(AndroidTarget.device)
     }
 
     private func deviceID(forAdbSerial adbSerial: String?) -> DeviceID? {
@@ -494,24 +581,88 @@ public actor DeviceManager {
         return nil
     }
 
-    private func track(pid: Int32, for id: DeviceID, adbSerial: String?) {
-        sessions[id] = MirrorSession(pid: pid, adbSerial: adbSerial)
+    private func track(pid: Int32, for target: AndroidTarget, session: MirrorSession) {
+        sessions[target] = session
         exitWatcher.watch(pid) { [weak self] status in
             guard let self else { return }
-            Task { await self.mirroringEnded(id: id, pid: pid, status: status) }
+            Task { await self.mirroringEnded(target, pid: pid, status: status) }
         }
     }
 
-    private func mirroringEnded(id: DeviceID, pid: Int32, status: Int32?) {
-        guard sessions[id]?.pid == pid else { return }
-        sessions[id] = nil
-        if let status, status != 0 {
-            log.notice("scrcpy \(pid) exited with \(status)")
-            if let name = configManager.config.device(id)?.displayName {
+    func mirroringEnded(_ target: AndroidTarget, pid: Int32, status: Int32?) async {
+        guard let session = sessions[target], session.pid == pid else { return }
+        sessions[target] = nil
+        let name = displayName(of: target)
+        if let path = session.recordingPath {
+            let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0
+            log.notice("recording \(pid) ended with \(status ?? -1), \(size) bytes")
+            eventHandler?(.recordingFinished(path: path, saved: size > 0, cleanExit: status == 0, name: name))
+        }
+        let decision = restartPolicy.decide(exitStatus: status, stoppedByUser: session.stopRequested,
+                                            isRecording: session.recordingPath != nil, previousAttempts: session.restartAttempt,
+                                            ranFor: ContinuousClock.now - session.startedAt)
+        eventHandler?(.sessionEnded(name: name, pid: pid, status: status, decision: decision))
+        if let status, status != 0 { log.notice("scrcpy \(pid) exited with \(status): \(String(describing: decision), privacy: .public)") }
+        switch decision {
+        case .stay:
+            if let status, MirrorRestartPolicy.isFailure(status), !session.stopRequested {
                 message = "Mirroring \(name) ended with an error (\(status))"
             }
+            publish()
+        case .giveUp:
+            message = "Mirroring \(name) failed again (\(status ?? -1)); gave up after \(restartPolicy.maxAttempts) restarts"
+            publish()
+            eventHandler?(.mirroringGaveUp(name: name, detail: message ?? ""))
+        case let .restart(attempt, delay):
+            message = "Mirroring \(name) ended with an error (\(status ?? -1)); restarting (\(attempt) of \(restartPolicy.maxAttempts))"
+            pendingRestarts[target] = attempt
+            publish()
+            try? await Task.sleep(for: delay)
+            // Stop Mirroring, or a new session the user started, cancels the restart.
+            guard pendingRestarts[target] == attempt, sessions[target] == nil else { return }
+            pendingRestarts[target] = nil
+            await restart(target, profile: session.profile, attempt: attempt, status: status)
         }
-        publish()
+    }
+
+    /// Reconnects if needed and starts the session again with the same Profile. A failed start
+    /// counts as a failed attempt, so a Device that is gone is given up on after the last try.
+    private func restart(_ target: AndroidTarget, profile: String?, attempt: Int, status: Int32?) async {
+        log.info("restarting \(Self.logName(target), privacy: .private), attempt \(attempt)")
+        await refresh()
+        let started: Bool
+        switch target {
+        case let .device(id):
+            started = await startDeviceSession(id, profile: profile, recording: false, restartAttempt: attempt)
+        case let .emulator(avd):
+            started = startEmulatorSession(avd, profile: profile, recording: false, restartAttempt: attempt)
+        }
+        guard !started else { return }
+        // Treat a start that did not happen like a session that failed at once.
+        let next = restartPolicy.decide(exitStatus: 1, stoppedByUser: false, isRecording: false,
+                                        previousAttempts: attempt, ranFor: .zero)
+        let name = displayName(of: target)
+        switch next {
+        case let .restart(nextAttempt, delay):
+            message = "Could not restart Mirroring \(name); retrying (\(nextAttempt) of \(restartPolicy.maxAttempts))"
+            pendingRestarts[target] = nextAttempt
+            publish()
+            try? await Task.sleep(for: delay)
+            guard pendingRestarts[target] == nextAttempt, sessions[target] == nil else { return }
+            pendingRestarts[target] = nil
+            await restart(target, profile: profile, attempt: nextAttempt, status: status)
+        default:
+            message = "Mirroring \(name) could not be restarted; gave up after \(restartPolicy.maxAttempts) tries"
+            publish()
+            eventHandler?(.mirroringGaveUp(name: name, detail: message ?? ""))
+        }
+    }
+
+    func displayName(of target: AndroidTarget) -> String {
+        switch target {
+        case let .device(id): configManager.config.device(id)?.displayName ?? id
+        case let .emulator(avd): avd
+        }
     }
 
     // MARK: Settings
@@ -599,11 +750,11 @@ public actor DeviceManager {
             let mine = connections.filter { belongs($0, to: device) }
             claimed.formUnion(mine.map(\.id))
             let best = ConnectionChooser.best(mine)
-            let session = sessions[device.id]
+            let session = sessions[.device(device.id)]
             let status: DeviceStatus
             if session != nil {
                 status = .mirroring
-            } else if connecting.contains(device.id) {
+            } else if connecting.contains(device.id) || pendingRestarts[.device(device.id)] != nil {
                 status = .connecting
             } else if let best, best.state.isOnline {
                 status = .connected
@@ -638,6 +789,8 @@ public actor DeviceManager {
                 lastUsed: device.lastUsed,
                 mirroringPID: session?.pid
             )
+            row.isRecording = session?.recordingPath != nil
+            row.isStopping = session?.stopRequested == true
             row.portReverses = PortReverses.rows(shared: config.portReverses, own: device.portReverses, active: active)
             rows.append(row)
         }

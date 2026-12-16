@@ -15,7 +15,8 @@ public enum DetachedProcessError: Error, CustomStringConvertible {
 /// Starts long-running tools (scrcpy) that must outlive droidbar and are never waited on.
 public enum DetachedProcess {
     /// Spawns `executable` in its own session, with stdin from /dev/null and output appended to
-    /// `logFile` (or discarded). No other descriptors of this process are inherited.
+    /// `logFile` (or discarded), and default signal handling. No other descriptors of this process
+    /// are inherited.
     public static func spawn(_ executable: URL, arguments: [String], environment: [String: String], logFile: URL?) throws -> pid_t {
         var fileActions: posix_spawn_file_actions_t? = nil
         posix_spawn_file_actions_init(&fileActions)
@@ -28,7 +29,17 @@ public enum DetachedProcess {
         var attributes: posix_spawnattr_t? = nil
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT))
+        // Default signal handling and an empty mask: dispositions are otherwise inherited, and a
+        // scrcpy that inherits an ignored SIGTERM cannot be stopped gracefully (SDL only installs
+        // its quit handler over a default disposition), so a recording would never be finalized.
+        var allSignals = sigset_t()
+        sigfillset(&allSignals)
+        posix_spawnattr_setsigdefault(&attributes, &allSignals)
+        var noSignals = sigset_t()
+        sigemptyset(&noSignals)
+        posix_spawnattr_setsigmask(&attributes, &noSignals)
+        posix_spawnattr_setflags(&attributes, Int16(POSIX_SPAWN_SETSID | POSIX_SPAWN_CLOEXEC_DEFAULT
+            | POSIX_SPAWN_SETSIGDEF | POSIX_SPAWN_SETSIGMASK))
 
         let argv = ([executable.path] + arguments).map { strdup($0) } + [nil]
         let envp = environment.map { strdup("\($0.key)=\($0.value)") } + [nil]

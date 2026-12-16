@@ -20,14 +20,49 @@ public struct ProcessResult: Sendable, Equatable {
     public var succeeded: Bool { exitCode == 0 && !timedOut }
 }
 
+/// The outcome of running a tool whose stdout is binary (`adb exec-out screencap -p`).
+public struct DataProcessResult: Sendable, Equatable {
+    public var exitCode: Int32
+    public var stdout: Data
+    public var stderr: String
+    public var timedOut: Bool
+
+    public init(exitCode: Int32, stdout: Data, stderr: String = "", timedOut: Bool = false) {
+        self.exitCode = exitCode
+        self.stdout = stdout
+        self.stderr = stderr
+        self.timedOut = timedOut
+    }
+
+    public var succeeded: Bool { exitCode == 0 && !timedOut }
+
+    /// The text view of this result, for error reporting.
+    public var textResult: ProcessResult {
+        ProcessResult(exitCode: exitCode, stdout: succeeded ? "" : String(decoding: stdout, as: UTF8.self),
+                      stderr: stderr, timedOut: timedOut)
+    }
+}
+
 /// Runs a command and waits for it. Abstracted so the device logic can be tested with canned output.
 public protocol CommandRunning: Sendable {
     func run(_ executable: URL, _ arguments: [String], environment: [String: String]?, timeout: Duration) async -> ProcessResult
+    /// Like `run`, but stdout is returned byte for byte.
+    func runForData(_ executable: URL, _ arguments: [String], environment: [String: String]?, timeout: Duration) async -> DataProcessResult
 }
 
 extension CommandRunning {
     public func run(_ executable: URL, _ arguments: [String], timeout: Duration = .seconds(10)) async -> ProcessResult {
         await run(executable, arguments, environment: nil, timeout: timeout)
+    }
+
+    public func runForData(_ executable: URL, _ arguments: [String], timeout: Duration = .seconds(10)) async -> DataProcessResult {
+        await runForData(executable, arguments, environment: nil, timeout: timeout)
+    }
+
+    /// Text runners (test fakes) answer with their text output as UTF-8.
+    public func runForData(_ executable: URL, _ arguments: [String], environment: [String: String]?, timeout: Duration) async -> DataProcessResult {
+        let result = await run(executable, arguments, environment: environment, timeout: timeout)
+        return DataProcessResult(exitCode: result.exitCode, stdout: Data(result.stdout.utf8), stderr: result.stderr, timedOut: result.timedOut)
     }
 }
 
@@ -40,6 +75,12 @@ public struct ProcessRunner: CommandRunning {
     public init() {}
 
     public func run(_ executable: URL, _ arguments: [String], environment: [String: String]?, timeout: Duration) async -> ProcessResult {
+        let result = await runForData(executable, arguments, environment: environment, timeout: timeout)
+        return ProcessResult(exitCode: result.exitCode, stdout: String(decoding: result.stdout, as: UTF8.self),
+                             stderr: result.stderr, timedOut: result.timedOut)
+    }
+
+    public func runForData(_ executable: URL, _ arguments: [String], environment: [String: String]?, timeout: Duration) async -> DataProcessResult {
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("droidbar-\(UUID().uuidString)")
         let outURL = base.appendingPathExtension("out")
@@ -53,7 +94,7 @@ public struct ProcessRunner: CommandRunning {
               let outHandle = try? FileHandle(forWritingTo: outURL),
               let errHandle = try? FileHandle(forWritingTo: errURL)
         else {
-            return ProcessResult(exitCode: -1, stdout: "", stderr: "could not create temporary output files")
+            return DataProcessResult(exitCode: -1, stdout: Data(), stderr: "could not create temporary output files")
         }
 
         let process = Process()
@@ -90,9 +131,9 @@ public struct ProcessRunner: CommandRunning {
         try? outHandle.close()
         try? errHandle.close()
 
-        let stdout = (try? Data(contentsOf: outURL)).map { String(decoding: $0, as: UTF8.self) } ?? ""
+        let stdout = (try? Data(contentsOf: outURL)) ?? Data()
         var stderr = (try? Data(contentsOf: errURL)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         if status == -1, stderr.isEmpty { stderr = "could not launch \(executable.path)" }
-        return ProcessResult(exitCode: status, stdout: stdout, stderr: stderr, timedOut: timedOut.withLock { $0 })
+        return DataProcessResult(exitCode: status, stdout: stdout, stderr: stderr, timedOut: timedOut.withLock { $0 })
     }
 }

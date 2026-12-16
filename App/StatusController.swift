@@ -11,6 +11,7 @@ final class StatusController {
     private var observers: SystemObservers?
     private let pairWindow: PairWindowController
     private let notifier = Notifier()
+    private var dropTarget: StatusDropTarget?
     /// Counts checkmark flashes so only the latest one resets the icon.
     private var flashGeneration = 0
     private var isFlashing = false
@@ -32,7 +33,14 @@ final class StatusController {
         Task { [weak self] in
             for await snapshot in stream { self?.apply(snapshot) }
         }
+        let (events, eventContinuation) = AsyncStream.makeStream(of: ManagerEvent.self)
+        Task { [weak self] in
+            for await event in events { self?.handle(event) }
+        }
+        dropTarget = StatusDropTarget { [weak self] paths in self?.install(apks: paths) }
+        dropTarget?.attach(to: statusItem.button)
         Task { [manager] in
+            await manager.setEventHandler { eventContinuation.yield($0) }
             await manager.setObserver { continuation.yield($0) }
             apply(await manager.snapshot())
             await manager.start()
@@ -50,10 +58,34 @@ final class StatusController {
         self.snapshot = snapshot
         if !isFlashing { updateIcon() }
         menu.apply(MenuBuilder.build(snapshot))
+        dropTarget?.attach(to: statusItem.button)
+    }
+
+    private func handle(_ event: ManagerEvent) {
+        switch event {
+        case let .recordingFinished(path, saved, cleanExit, name):
+            if saved {
+                NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
+                if !cleanExit {
+                    notifier.notify(title: "Recording \(name) ended with an error", body: "\((path as NSString).lastPathComponent) may be incomplete.")
+                }
+            } else {
+                notifier.notify(title: "Recording \(name) failed", body: "scrcpy did not save \((path as NSString).lastPathComponent). See ~/Library/Logs/Droidbar.")
+            }
+        case let .mirroringGaveUp(name, detail):
+            notifier.notify(title: "Mirroring \(name) stopped", body: detail)
+        case .sessionStarted, .sessionEnded:
+            break // The Snapshot shows these.
+        }
     }
 
     private func updateIcon() {
         statusItem.button?.image = StatusIcon.image(connected: snapshot.anyConnected, mirroring: snapshot.anyMirroring)
+    }
+
+    /// Opens the status item's menu, as if it had been clicked (the "open menu" hotkey).
+    func openMenu() {
+        statusItem.button?.performClick(nil)
     }
 
     /// Shows a checkmark on the icon for a moment: one delayed reset, no repeating timer.
@@ -102,7 +134,7 @@ final class StatusController {
         case .stopAllMirroring: Task { await manager.stopAllMirroring() }
         case .addDeviceByIP: addDeviceByIP()
         case .scanNetwork: Task { await manager.scanNetwork() }
-        case .openConfigFile: openConfigFile()
+        case .openSettings: openConfigFile()
         case .quit: NSApp.terminate(nil)
         case let .pair(id): showPair(id)
         case let .startEmulator(name, mode):
@@ -130,6 +162,66 @@ final class StatusController {
                     flashSuccess()
                 } else {
                     notifier.notify(title: "\(outcome.name) failed", body: outcome.detail)
+                }
+            }
+        case let .screenshot(target): screenshot(target)
+        case let .record(target): Task { await manager.record(target) }
+        case let .stopRecording(target): Task { await manager.stop(target) }
+        case let .mirrorEmulator(name): Task { await manager.mirrorEmulator(name) }
+        case let .stopEmulatorMirroring(name): Task { await manager.stop(.emulator(name)) }
+        }
+    }
+
+    // MARK: Stage 3 actions
+
+    private func screenshot(_ target: AndroidTarget) {
+        Task { [manager] in
+            switch await manager.screenshot(target) {
+            case let .success(png):
+                let pasteboard = NSPasteboard.general
+                pasteboard.clearContents()
+                pasteboard.setData(png, forType: .png)
+                flashSuccess()
+            case let .failure(error):
+                notifier.notify(title: "Screenshot failed", body: error.description)
+            }
+        }
+    }
+
+    /// APKs dropped on the icon: install on the only Connected Device or running emulator, ask
+    /// when there are several, say so when there are none.
+    private func install(apks: [String]) {
+        switch ApkInstall.choose(in: snapshot) {
+        case .none:
+            notifier.notify(title: "Nowhere to install", body: "Connect a Device or start an emulator, then drop the APK again.")
+        case let .one(target):
+            install(apks: apks, on: target)
+        case let .choose(targets):
+            chooseInstallTarget(targets, apks: apks)
+        }
+    }
+
+    private func chooseInstallTarget(_ targets: [InstallTarget], apks: [String]) {
+        guard let button = statusItem.button else { return }
+        let picker = NSMenu(title: "Install on")
+        let names = apks.map { ($0 as NSString).lastPathComponent }.joined(separator: ", ")
+        let header = NSMenuItem(title: "Install \(names) on", action: nil, keyEquivalent: "")
+        header.isEnabled = false
+        picker.addItem(header)
+        for target in targets {
+            picker.addItem(MenuClosure.item(target.name) { [weak self] in self?.install(apks: apks, on: target) })
+        }
+        picker.popUp(positioning: nil, at: NSPoint(x: 0, y: button.bounds.height + 4), in: button)
+    }
+
+    private func install(apks: [String], on target: InstallTarget) {
+        Task { [manager] in
+            for apk in apks {
+                let outcome = await manager.installAPK(at: apk, on: target)
+                if outcome.succeeded {
+                    flashSuccess()
+                } else {
+                    notifier.notify(title: "Installing \(outcome.apkName) on \(outcome.targetName) failed", body: outcome.detail)
                 }
             }
         }
@@ -241,4 +333,24 @@ final class StatusController {
         NSApp.activate()
         alert.runModal()
     }
+}
+
+/// Runs a closure when a menu item is chosen; kept alive as the item's represented object
+/// (an item's target is weak). For small one-off menus.
+final class MenuClosure: NSObject {
+    private let handler: () -> Void
+
+    init(_ handler: @escaping () -> Void) {
+        self.handler = handler
+    }
+
+    static func item(_ title: String, _ handler: @escaping () -> Void) -> NSMenuItem {
+        let closure = MenuClosure(handler)
+        let item = NSMenuItem(title: title, action: #selector(run), keyEquivalent: "")
+        item.target = closure
+        item.representedObject = closure
+        return item
+    }
+
+    @objc private func run() { handler() }
 }

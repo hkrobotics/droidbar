@@ -79,7 +79,8 @@ public enum CustomCommandRunner {
     }
 
     /// The last few lines of a failed command's error output (or its stdout if stderr is empty).
-    public static func failureDetail(_ result: ProcessResult, maxLines: Int = 6, maxCharacters: Int = 400) -> String {
+    public static func failureDetail(_ result: ProcessResult, maxLines: Int = 6, maxCharacters: Int = 400,
+                                     timeout: Duration = CustomCommandRunner.timeout) -> String {
         if result.timedOut { return "Timed out after \(timeout.components.seconds) seconds" }
         let source = result.stderr.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty ? result.stdout : result.stderr
         let lines = source.split(whereSeparator: \.isNewline).map { $0.trimmingCharacters(in: .whitespaces) }.filter { !$0.isEmpty }
