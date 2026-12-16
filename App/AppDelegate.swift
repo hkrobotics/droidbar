@@ -1,0 +1,34 @@
+import AppKit
+import DroidbarCore
+import os
+
+final class AppDelegate: NSObject, NSApplicationDelegate {
+    private let configFile: ConfigFile
+    private var controller: StatusController?
+
+    init(configFile: ConfigFile) {
+        self.configFile = configFile
+    }
+
+    /// `--config <path>`, else `DROIDBAR_CONFIG`, else `~/.config/droidbar/config.json`.
+    static func configFile(arguments: [String]) -> ConfigFile {
+        if let index = arguments.firstIndex(of: "--config"), index + 1 < arguments.count {
+            return ConfigFile(url: URL(fileURLWithPath: expandTilde(arguments[index + 1])))
+        }
+        return ConfigFile.fromEnvironment()
+    }
+
+    func applicationDidFinishLaunching(_ notification: Notification) {
+        Logger.app.info("Droidbar starting, config at \(self.configFile.url.path, privacy: .private)")
+        controller = StatusController(configFile: configFile)
+    }
+
+    func applicationWillTerminate(_ notification: Notification) {
+        // scrcpy windows and adb connections are left alone on purpose.
+        Logger.app.info("Droidbar quitting")
+    }
+}
+
+extension Logger {
+    static let app = Logger(subsystem: "com.hkumar.droidbar", category: "app")
+}
