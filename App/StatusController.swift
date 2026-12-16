@@ -21,6 +21,7 @@ final class StatusController {
         pairWindow = PairWindowController { request, id in await manager.pair(request, deviceID: id) }
 
         statusItem.menu = menu
+        StatusIcon.logAssetStatus()
         statusItem.button?.image = StatusIcon.image(connected: false, mirroring: false)
         statusItem.button?.toolTip = "Droidbar"
         Logger.app.info("status item ready: button \(self.statusItem.button != nil), visible \(self.statusItem.isVisible), image \(self.statusItem.button?.image != nil)")
