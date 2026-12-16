@@ -12,6 +12,15 @@ if arguments.contains("--dump-state") {
     dispatchMain()
 }
 
+if arguments.contains("--run-action") {
+    // Run one Virtual Device or Custom Command action, wait for it, exit (see SPEC.md).
+    Task {
+        let code = await RunAction.run(arguments: arguments)
+        exit(code)
+    }
+    dispatchMain()
+}
+
 let app = NSApplication.shared
 let delegate = AppDelegate(configFile: AppDelegate.configFile(arguments: arguments))
 app.delegate = delegate

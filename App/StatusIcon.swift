@@ -25,4 +25,13 @@ enum StatusIcon {
         image.accessibilityDescription = "Droidbar, Mirroring"
         return image
     }
+
+    /// Shown briefly after a Custom Command succeeds.
+    static func success() -> NSImage {
+        let configuration = NSImage.SymbolConfiguration(pointSize: 15, weight: .regular)
+        let image = NSImage(systemSymbolName: "checkmark.circle.fill", accessibilityDescription: "Droidbar, command succeeded")?
+            .withSymbolConfiguration(configuration) ?? NSImage()
+        image.isTemplate = true
+        return image
+    }
 }

@@ -9,11 +9,16 @@ final class StatusController {
     private let manager: DeviceManager
     private var snapshot = Snapshot.empty
     private var observers: SystemObservers?
+    private let pairWindow: PairWindowController
+    private let notifier = Notifier()
+    /// Counts checkmark flashes so only the latest one resets the icon.
+    private var flashGeneration = 0
+    private var isFlashing = false
 
     init(configFile: ConfigFile) {
-        let logs = FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?
-            .appendingPathComponent("Logs/Droidbar")
-        manager = DeviceManager(configFile: configFile, environment: .init(logDirectory: logs))
+        let manager = DeviceManager(configFile: configFile, environment: .init(logDirectory: AppDelegate.logDirectory))
+        self.manager = manager
+        pairWindow = PairWindowController { request, id in await manager.pair(request, deviceID: id) }
 
         statusItem.menu = menu
         statusItem.button?.image = StatusIcon.image(connected: false, mirroring: false)
@@ -40,10 +45,28 @@ final class StatusController {
     }
 
     private func apply(_ snapshot: Snapshot) {
-        Logger.app.info("snapshot: \(snapshot.devices.count) devices, connected \(snapshot.anyConnected), mirroring \(snapshot.anyMirroring)")
+        Logger.app.info("snapshot: \(snapshot.devices.count) devices, connected \(snapshot.anyConnected), mirroring \(snapshot.anyMirroring), \(snapshot.emulators.count) emulators, \(snapshot.simulators.count) simulators")
         self.snapshot = snapshot
-        statusItem.button?.image = StatusIcon.image(connected: snapshot.anyConnected, mirroring: snapshot.anyMirroring)
+        if !isFlashing { updateIcon() }
         menu.apply(MenuBuilder.build(snapshot))
+    }
+
+    private func updateIcon() {
+        statusItem.button?.image = StatusIcon.image(connected: snapshot.anyConnected, mirroring: snapshot.anyMirroring)
+    }
+
+    /// Shows a checkmark on the icon for a moment: one delayed reset, no repeating timer.
+    private func flashSuccess() {
+        flashGeneration += 1
+        let generation = flashGeneration
+        isFlashing = true
+        statusItem.button?.image = StatusIcon.success()
+        Task {
+            try? await Task.sleep(for: .seconds(1.5))
+            guard generation == flashGeneration else { return }
+            isFlashing = false
+            updateIcon()
+        }
     }
 
     private func menuWillOpen() {
@@ -80,7 +103,67 @@ final class StatusController {
         case .scanNetwork: Task { await manager.scanNetwork() }
         case .openConfigFile: openConfigFile()
         case .quit: NSApp.terminate(nil)
+        case let .pair(id): showPair(id)
+        case let .startEmulator(name, mode):
+            if mode == .wipeData {
+                guard confirm("Wipe data of \(name)?", info: "Everything on this emulator is erased and it starts like new.", button: "Wipe Data")
+                else { return }
+            }
+            Task { await manager.startEmulator(name, mode: mode) }
+        case let .stopEmulator(name): Task { await manager.stopEmulator(name) }
+        case let .simulator(udid, action):
+            if action == .erase {
+                let name = snapshot.simulators.first { $0.udid == udid }?.name ?? "this simulator"
+                guard confirm("Erase \(name)?", info: "All of its content and settings are deleted.", button: "Erase") else { return }
+            }
+            Task { await manager.simulatorAction(udid, action) }
+        case let .copyUDID(udid):
+            NSPasteboard.general.clearContents()
+            NSPasteboard.general.setString(udid, forType: .string)
+        case let .addPortReverse(id): addPortReverse(id)
+        case let .removePortReverse(id, port): Task { await manager.removePortReverse(port, from: id) }
+        case let .runCustomCommand(index, subject):
+            Task {
+                guard let outcome = await manager.runCustomCommand(index: index, subject: subject) else { return }
+                if outcome.succeeded {
+                    flashSuccess()
+                } else {
+                    notifier.notify(title: "\(outcome.name) failed", body: outcome.detail)
+                }
+            }
         }
+    }
+
+    private func showPair(_ id: DeviceID) {
+        let device = snapshot.devices.first { $0.id == id }
+        // The address may carry a port; the pairing port is a different one.
+        let ip = device?.address.map { AdbParser.splitAddress($0)?.0 ?? $0 }
+        pairWindow.show(deviceID: id, name: device?.name ?? "", ip: ip)
+    }
+
+    private func addPortReverse(_ id: DeviceID?) {
+        let name = id.flatMap { id in snapshot.devices.first { $0.id == id }?.name }
+        let message = name.map { "A port on \($0) that should reach the same port on this Mac." }
+            ?? "A port reversed on every Device and running emulator, reaching the same port on this Mac."
+        guard let text = prompt(title: id == nil ? "Add Shared Port Reverse" : "Add Port Reverse", message: message,
+                                placeholder: "8081", initial: "", button: "Add")
+        else { return }
+        guard let port = PortReverses.parsePort(text) else {
+            alert("“\(text)” is not a port number.")
+            return
+        }
+        Task { [manager] in await manager.addPortReverse(port, to: id) }
+    }
+
+    private func confirm(_ title: String, info: String, button: String) -> Bool {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.informativeText = info
+        alert.alertStyle = .warning
+        alert.addButton(withTitle: button)
+        alert.addButton(withTitle: "Cancel")
+        NSApp.activate()
+        return alert.runModal() == .alertFirstButtonReturn
     }
 
     /// Brings a scrcpy window to the front. scrcpy is not a bundled app, so this may not work for

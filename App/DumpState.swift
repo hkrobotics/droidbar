@@ -7,7 +7,9 @@ enum DumpState {
     static func run(arguments: [String]) async -> Int32 {
         let configFile = AppDelegate.configFile(arguments: arguments)
         let manager = DeviceManager(configFile: configFile, environment: .init(allowsChanges: false))
-        await manager.refresh()
+        async let devices: Void = manager.refresh()
+        async let virtual: Void = manager.refreshVirtualDevices()
+        _ = await (devices, virtual)
         await manager.detectRunningMirrors()
         do {
             print(try await manager.snapshot().dumpJSON())

@@ -18,6 +18,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         return ConfigFile.fromEnvironment()
     }
 
+    /// `~/Library/Logs/Droidbar`: scrcpy and emulator output.
+    static var logDirectory: URL? {
+        FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?.appendingPathComponent("Logs/Droidbar")
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         Logger.app.info("Droidbar starting, config at \(self.configFile.url.path, privacy: .private)")
         controller = StatusController(configFile: configFile)
