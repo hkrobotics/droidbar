@@ -565,6 +565,39 @@ struct AppWindowTests {
         #expect(desktop == ["--new-display=/320", "--flex-display", "--no-audio", "--window-title=Desktop · P", "--serial=S"])
     }
 
+    @Test func `an App Window follows the audio, always on top and keep awake switches`() {
+        let on = AppWindow.arguments(package: "a.b", title: "T", adbSerial: "S", size: nil, dpi: 240,
+                                     switches: .init(audio: true, alwaysOnTop: true, stayAwake: true))
+        #expect(on == ["--new-display=/240", "--flex-display", "--start-app=a.b", "--always-on-top", "--stay-awake",
+                       "--window-title=T", "--serial=S"])
+        #expect(ScrcpyArguments.playsAudio(on))
+        #expect(!ScrcpyArguments.playsAudio(AppWindow.arguments(package: nil, title: "T", adbSerial: "S", size: nil, dpi: 240)))
+    }
+
+    @Test func `icon helper commands take only package names and its output is parsed`() {
+        let args = AppIconFetcher.fetchArguments(adbSerial: "S", packages: ["a.b", "x; rm -rf /", "c.d_e"])
+        #expect(args == ["-s", "S", "exec-out", "CLASSPATH=/data/local/tmp/droidbar-icons.dex app_process / droidbar.AppIcons 96 a.b c.d_e"])
+        let png = Data([0x89, 0x50, 0x4E, 0x47, 1, 2, 3])
+        let output = """
+        java.io.FileNotFoundException: /data/system/x.xml
+        \tat android.os.Parcel.readException(Parcel.java:1)
+
+        droidbar-icon\ta.b\t\(png.base64EncodedString())
+        droidbar-icon\tgone.app\t
+        droidbar-icon\tnot.png\t\(Data([1, 2, 3]).base64EncodedString())
+        """
+        #expect(AppIconFetcher.parse(output) == ["a.b": png])
+    }
+
+    @Test func `icons are cached per Device and package`() {
+        let cache = AppIconCache(directory: URL(fileURLWithPath: NSTemporaryDirectory()).appendingPathComponent(UUID().uuidString))
+        defer { try? FileManager.default.removeItem(at: cache.directory) }
+        #expect(!cache.has(device: "10.0.0.2:5555", package: "a.b"))
+        cache.store(Data([1]), device: "10.0.0.2:5555", package: "a.b")
+        #expect(cache.has(device: "10.0.0.2:5555", package: "a.b"))
+        #expect(cache.url(device: "10.0.0.2:5555", package: "a.b").path.hasSuffix("/10.0.0.2-5555/a.b.png"))
+    }
+
     @Test func `keyboard and mouse uses OTG over USB`() {
         #expect(OtgMode.arguments(usbSerial: "USB1", title: "Keyboard & Mouse · P") == ["--otg", "--window-title=Keyboard & Mouse · P", "--serial=USB1"])
     }

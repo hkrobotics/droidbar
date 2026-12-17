@@ -66,6 +66,11 @@ public enum ScrcpyArguments {
         arguments.contains { ["--no-video", "--no-window", "-N"].contains(String(key(of: $0))) }
     }
 
+    /// True when scrcpy forwards the Device's sound (no `--no-audio`).
+    public static func playsAudio(_ arguments: [String]) -> Bool {
+        !arguments.contains { key(of: $0) == "--no-audio" }
+    }
+
     /// The folder a `--record=` option writes into, so it can be created first.
     public static func recordingDirectory(in arguments: [String]) -> String? {
         guard let option = arguments.first(where: { $0.hasPrefix("--record=") }) else { return nil }

@@ -19,7 +19,7 @@ final class StatusController {
     private var isFlashing = false
 
     init(configFile: ConfigFile) {
-        let manager = DeviceManager(configFile: configFile, environment: .init(logDirectory: AppDelegate.logDirectory))
+        let manager = DeviceManager(configFile: configFile, environment: AppDelegate.environment)
         self.manager = manager
         pairWindow = PairWindowController { request, id in await manager.pair(request, deviceID: id) }
         settingsWindow = SettingsWindowController(manager: manager)

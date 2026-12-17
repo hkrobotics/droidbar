@@ -17,6 +17,9 @@ public actor DeviceManager {
         public var mirrorWindowHeight: @Sendable () -> Int? = { MirrorWindow.defaultHeight() }
         /// The starting size of an App Window's virtual screen and window, in pixels.
         public var appWindowSize: @Sendable () -> AppWindow.Size? = { AppWindow.defaultSize() }
+        /// The icon helper (`droidbar-icons.dex`) and where icons are kept. Nil: no app icons.
+        public var iconHelper: URL?
+        public var iconCache: AppIconCache?
         /// Starts the long-running `logcat` stream Notification Mirroring reads (a fake in tests).
         public var lineStream: @Sendable (URL, [String]) throws -> LineStream = { try LineStream($0, arguments: $1) }
 
@@ -48,6 +51,8 @@ public actor DeviceManager {
         var logOffset: UInt64 = 0
         /// No window (Listen): scrcpy then never notices SIGTERM, so Stop ends it with SIGKILL.
         var windowless = false
+        /// It plays the Device's sound on the Mac. Unknown (false) for a session found running.
+        var audio = false
     }
 
     let env: Environment
@@ -535,7 +540,8 @@ public actor DeviceManager {
             track(pid: pid, for: target, session: MirrorSession(pid: pid, adbSerial: adbSerial, profile: profile.name,
                                                                 recordingPath: recordingPath, restartAttempt: restartAttempt,
                                                                 logFile: logFile, logOffset: logOffset,
-                                                                windowless: ScrcpyArguments.isWindowless(args)))
+                                                                windowless: ScrcpyArguments.isWindowless(args),
+                                                                audio: ScrcpyArguments.playsAudio(args)))
             eventHandler?(.sessionStarted(name: name, pid: pid, attempt: restartAttempt))
             return true
         } catch {
@@ -553,9 +559,11 @@ public actor DeviceManager {
     }
 
     /// Starts scrcpy detached, with `ADB` set, its output appended to `logFile`.
-    func spawnScrcpy(_ scrcpy: URL, adb: URL, arguments: [String], logFile: URL?) throws -> Int32 {
+    /// `icon`: a PNG scrcpy shows as the window's (and so its Dock) icon.
+    func spawnScrcpy(_ scrcpy: URL, adb: URL, arguments: [String], logFile: URL?, icon: URL? = nil) throws -> Int32 {
         var environment = ProcessInfo.processInfo.environment
         environment["ADB"] = adb.path
+        if let icon { environment["SCRCPY_ICON_PATH"] = icon.path }
         return try DetachedProcess.spawn(scrcpy, arguments: arguments, environment: environment, logFile: logFile)
     }
 

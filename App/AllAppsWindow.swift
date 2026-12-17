@@ -16,6 +16,8 @@ final class AllAppsModel {
     var pinned: Set<String> = []
     /// Bumped each time the window is shown, to put the caret in the search field.
     var focusRequest = 0
+    /// Bumped when icons have been read, so the rows look again.
+    var iconVersion = 0
 
     init(deviceID: DeviceID, deviceName: String) {
         self.deviceID = deviceID
@@ -96,7 +98,7 @@ struct AllAppsView: View {
             }
         } else {
             List(model.filtered) { app in
-                AppRow(app: app, pinned: model.pinned.contains(app.package), onOpen: { onOpen(app) }, onPin: { onPin(app) })
+                AppRow(app: app, icon: icon(app), pinned: model.pinned.contains(app.package), onOpen: { onOpen(app) }, onPin: { onPin(app) })
             }
             .listStyle(.plain)
             if let error = model.error {
@@ -106,8 +108,16 @@ struct AllAppsView: View {
     }
 }
 
+extension AllAppsView {
+    func icon(_ app: AndroidApp) -> NSImage? {
+        _ = model.iconVersion
+        return AppIconStore.image(device: model.deviceID, package: app.package, side: 28)
+    }
+}
+
 private struct AppRow: View {
     let app: AndroidApp
+    let icon: NSImage?
     let pinned: Bool
     let onOpen: () -> Void
     let onPin: () -> Void
@@ -122,6 +132,14 @@ private struct AppRow: View {
             .help(pinned ? "Unpin from the Open App menu" : "Pin to the Open App menu")
             Button(action: onOpen) {
                 HStack {
+                    Group {
+                        if let icon {
+                            Image(nsImage: icon)
+                        } else {
+                            Image(systemName: "app.dashed").font(.system(size: 22)).foregroundStyle(.tertiary)
+                        }
+                    }
+                    .frame(width: 28, height: 28)
                     VStack(alignment: .leading, spacing: 1) {
                         Text(app.name).lineLimit(1)
                         Text(app.package).font(.caption).foregroundStyle(.secondary).lineLimit(1).truncationMode(.middle)
@@ -200,7 +218,12 @@ final class AllAppsWindowController {
             let result = await manager.listApps(model.deviceID, refresh: refresh)
             model.loading = false
             switch result {
-            case let .success(apps): model.apps = apps
+            case let .success(apps):
+                model.apps = apps
+                // Icons follow the list: the names are usable while they are read.
+                await manager.loadAppIcons(model.deviceID, packages: apps.map(\.package), refresh: refresh)
+                if refresh { AppIconStore.forget(device: model.deviceID) }
+                model.iconVersion += 1
             case let .failure(error): model.error = error.description
             }
         }

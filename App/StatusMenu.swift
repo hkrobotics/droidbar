@@ -142,6 +142,12 @@ final class StatusMenu: NSMenu, NSMenuDelegate {
 
     /// The SF Symbol for an icon, tinted, and cached: the same few icons are asked for on every refresh.
     private static func image(_ icon: MenuIcon) -> NSImage? {
+        // An app's own icon once it has been read from the Device; its symbol until then.
+        if let app = icon.app, let image = AppIconStore.image(device: app.device, package: app.package, side: 18) {
+            return image
+        }
+        var icon = icon
+        icon.app = nil
         if let cached = images[icon] { return cached }
         // "smartphone" is the platform-neutral phone; older systems only have "iphone".
         let names = icon.symbol == "smartphone" ? ["smartphone", "iphone"] : [icon.symbol]

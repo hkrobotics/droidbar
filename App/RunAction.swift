@@ -24,7 +24,7 @@ enum RunAction {
         let rest = Array(arguments[(index + 1)...].prefix { $0 != "--config" })
         guard rest.count >= 2 else { return fail(usage) }
         let manager = DeviceManager(configFile: AppDelegate.configFile(arguments: arguments),
-                                    environment: .init(logDirectory: AppDelegate.logDirectory))
+                                    environment: AppDelegate.environment)
         let (events, continuation) = AsyncStream.makeStream(of: Item.self)
         await manager.setEventHandler { continuation.yield(.event($0)) }
         async let devices: Void = manager.refresh()

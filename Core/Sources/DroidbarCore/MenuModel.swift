@@ -75,15 +75,29 @@ public struct MenuIcon: Hashable, Sendable {
         case orange
     }
 
+    /// An Android app whose own icon is shown when it has been read from the Device.
+    public struct App: Hashable, Sendable {
+        public var device: DeviceID
+        public var package: String
+
+        public init(device: DeviceID, package: String) {
+            self.device = device
+            self.package = package
+        }
+    }
+
+    /// The SF Symbol, also the fallback for an app whose icon has not been read.
     public var symbol: String
     public var tint: Tint
     /// Drawn bigger, for a two-line row that names a device.
     public var large: Bool
+    public var app: App?
 
-    public init(_ symbol: String, _ tint: Tint = .plain, large: Bool = false) {
+    public init(_ symbol: String, _ tint: Tint = .plain, large: Bool = false, app: App? = nil) {
         self.symbol = symbol
         self.tint = tint
         self.large = large
+        self.app = app
     }
 }
 
@@ -349,15 +363,16 @@ public enum MenuBuilder {
         let open = snapshot.appWindows(for: id)
         var children: [MenuEntry] = open.map { window in
             .item(MenuItemModel(window.isClosing ? "Closing \(window.title)…" : window.title,
-                                icon: MenuIcon(window.package == nil ? "macwindow" : "app"),
+                                icon: MenuIcon(window.package == nil ? "macwindow" : "app",
+                                               app: window.package.map { .init(device: id, package: $0) }),
                                 action: .focusAppWindow(pid: window.pid), checked: true, enabled: !window.isClosing))
         }
         if !open.isEmpty { children.append(.separator) }
         let pinned: [MenuEntry] = device.pinnedApps.map { app in
-            .item(MenuItemModel(app.name, icon: MenuIcon("star.fill"), action: .openApp(id, package: app.package), enabled: usable))
+            .item(MenuItemModel(app.name, icon: MenuIcon("star.fill", app: .init(device: id, package: app.package)), action: .openApp(id, package: app.package), enabled: usable))
         }
         let recent: [MenuEntry] = device.recentApps.map { app in
-            .item(MenuItemModel(app.name, icon: MenuIcon("clock"), action: .openApp(id, package: app.package), enabled: usable))
+            .item(MenuItemModel(app.name, icon: MenuIcon("clock", app: .init(device: id, package: app.package)), action: .openApp(id, package: app.package), enabled: usable))
         }
         children += pinned + recent
         if !pinned.isEmpty || !recent.isEmpty { children.append(.separator) }

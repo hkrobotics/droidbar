@@ -23,6 +23,14 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         FileManager.default.urls(for: .libraryDirectory, in: .userDomainMask).first?.appendingPathComponent("Logs/Droidbar")
     }
 
+    /// The manager's surroundings in the app: scrcpy logs, the icon helper and the icon cache.
+    static var environment: DeviceManager.Environment {
+        var environment = DeviceManager.Environment(logDirectory: logDirectory)
+        environment.iconHelper = AppIconStore.helper
+        environment.iconCache = AppIconStore.cache
+        return environment
+    }
+
     func applicationDidFinishLaunching(_ notification: Notification) {
         Logger.app.info("Droidbar starting, config at \(self.configFile.url.path, privacy: .private)")
         controller = StatusController(configFile: configFile)

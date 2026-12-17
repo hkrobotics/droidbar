@@ -169,13 +169,32 @@ public enum AppWindow {
         "\(appName ?? "Desktop") · \(deviceName)"
     }
 
-    /// `--new-display=<W>x<H>/<dpi> --flex-display [--start-app=<package>] --no-audio
-    /// --window-title=<App> · <Device> --serial=<adb serial>`. No package opens a Desktop.
-    public static func arguments(package: String?, title: String, adbSerial: String, size: Size?, dpi: Int) -> [String] {
+    /// The Device's switches that apply to an App Window. Turn Device Screen Off does not: the
+    /// window is on its own virtual screen.
+    public struct Switches: Sendable, Equatable {
+        public var audio: Bool
+        public var alwaysOnTop: Bool
+        public var stayAwake: Bool
+
+        public init(audio: Bool = false, alwaysOnTop: Bool = false, stayAwake: Bool = false) {
+            self.audio = audio
+            self.alwaysOnTop = alwaysOnTop
+            self.stayAwake = stayAwake
+        }
+    }
+
+    /// `--new-display=<W>x<H>/<dpi> --flex-display [--start-app=<package>] [--no-audio]
+    /// [--always-on-top] [--stay-awake] --window-title=<App> · <Device> --serial=<adb serial>`.
+    /// No package opens a Desktop.
+    public static func arguments(package: String?, title: String, adbSerial: String, size: Size?, dpi: Int,
+                                 switches: Switches = Switches()) -> [String] {
         let display = size.map { "--new-display=\($0.width)x\($0.height)/\(dpi)" } ?? "--new-display=/\(dpi)"
         var args = [display, "--flex-display"]
         if let package { args.append("--start-app=\(package)") }
-        args += ["--no-audio", "--window-title=\(title)", "--serial=\(adbSerial)"]
+        if !switches.audio { args.append("--no-audio") }
+        if switches.alwaysOnTop { args.append("--always-on-top") }
+        if switches.stayAwake { args.append("--stay-awake") }
+        args += ["--window-title=\(title)", "--serial=\(adbSerial)"]
         return args
     }
 }
