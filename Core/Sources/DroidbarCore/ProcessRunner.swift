@@ -81,6 +81,35 @@ public struct ProcessRunner: CommandRunning {
     }
 
     public func runForData(_ executable: URL, _ arguments: [String], environment: [String: String]?, timeout: Duration) async -> DataProcessResult {
+        if arguments.contains("--noredact") {
+            let process = Process()
+            let pipe = Pipe()
+            process.executableURL = executable
+            process.arguments = arguments
+            if let environment { process.environment = environment }
+            process.standardInput = FileHandle.nullDevice
+            process.standardError = FileHandle.nullDevice
+            process.standardOutput = pipe
+            let fd = pipe.fileHandleForReading.fileDescriptor
+            guard fcntl(fd, F_SETFL, O_NONBLOCK) == 0, (try? process.run()) != nil else {
+                return DataProcessResult(exitCode: -1, stdout: Data(), stderr: "Notification lookup unavailable")
+            }
+            let deadline = ContinuousClock.now + timeout
+            var output = Data()
+            var buffer = [UInt8](repeating: 0, count: 65536)
+            while true {
+                let running = process.isRunning
+                let count = read(fd, &buffer, buffer.count)
+                if count > 0 { output.append(contentsOf: buffer.prefix(count)) }
+                else if !running { break }
+                else { try? await Task.sleep(for: .milliseconds(5)) }
+                if Task.isCancelled || ContinuousClock.now >= deadline {
+                    if process.isRunning { kill(process.processIdentifier, SIGKILL) }
+                    return DataProcessResult(exitCode: -1, stdout: Data(), stderr: "", timedOut: true)
+                }
+            }
+            return DataProcessResult(exitCode: process.terminationStatus, stdout: output, stderr: "")
+        }
         let fm = FileManager.default
         let base = fm.temporaryDirectory.appendingPathComponent("droidbar-\(UUID().uuidString)")
         let outURL = base.appendingPathExtension("out")

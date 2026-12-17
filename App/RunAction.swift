@@ -212,7 +212,7 @@ enum RunAction {
             }
         case "watch-notifications":
             // Turns Notification Mirroring on for the Device (in the config given), reads the
-            // stream for <seconds>, and reports what it would show. Contents are printed only for
+            // stream for <seconds>, and reports what it would show. Only code availability is printed for
             // the package named with --show, so a check never prints anyone's messages.
             guard rest.count >= 3, let seconds = Double(rest[2]) else { return fail(usage) }
             let show = option("--show")

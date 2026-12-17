@@ -54,3 +54,9 @@ import Testing
     #expect(MediaMode.webcam.options.contains("--window-width=1280"))
     #expect(MediaMode.webcam.options.contains("--camera-facing=front"))
 }
+
+@Test func privateOutput() async {
+    let result = await ProcessRunner().run(URL(fileURLWithPath: "/bin/sh"), ["-c", "printf fixture; echo discarded >&2", "--noredact"])
+    #expect(result.stdout == "fixture")
+    #expect(result.stderr.isEmpty)
+}

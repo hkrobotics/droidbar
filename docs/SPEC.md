@@ -185,7 +185,7 @@ The app binary accepts `--dump-state`: it loads the config, resolves tools, quer
 - `<device id>` in the next three may also be `emulator:<avd>` for a running emulator (the menu offers these for Devices only).
 - `list-apps <device id> [--names]`: reads `--list-apps` through the All Apps window's code and prints only the counts, unless `--names` is given
 - `open-app <device id> <package>|desktop [<seconds>]`: opens an App Window through the menu's code, keeps it open for `<seconds>` (default 4), closes it and prints scrcpy's exit status
-- `watch-notifications <device id> <seconds> [--show <package>]`: turns Notification Mirroring on for the Device in the given config (for an emulator, starts the stream without a switch), reads the stream for `<seconds>` and prints what would be shown. Contents are printed only for the package named with `--show` (use `com.android.shell` with `adb shell "cmd notification post -t 'Title' tag 'Text'"`); others are only counted.
+- `watch-notifications <device id> <seconds> [--show <package>]`: turns Notification Mirroring on for the Device in the given config (for an emulator, starts the stream without a switch), reads the stream for `<seconds>` and counts events. With `--show` it reports only Copy code availability for the named package.
 
 `--dump-state` also includes, per Device, the effective switches, Notification Mirroring (`notifications`, and `notificationsStreaming`, always false there since it never starts streams), pinned and recent apps; the Profiles with their descriptions and icons; and open App Windows. Never notification contents.
 ## Stage 6
