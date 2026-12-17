@@ -249,3 +249,7 @@ Copy the newest camera image or screenshot from standard Android folders to the 
 ### Remembered windows
 
 Sample visible App Window bounds every second only while open. Store per Device and package in Mac preferences, converting dimensions to backing pixels. Ignore off-screen origins. All Apps offers a shortcut recorder beside pinned apps. open-app restores the saved geometry.
+
+### Developer tools
+
+developer <id> link <URI>, dark, clean, restore, log <package>, clear <package> --confirm or uninstall <package> --confirm. Use Android demo mode for a fixed clock and full battery, restoring the prior permission by refusing to enable demo mode unless allowed. Stream only the selected running process, with bounded in-memory history. Confirm destructive operations.

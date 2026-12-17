@@ -55,6 +55,7 @@ public enum MenuAction: Hashable, Sendable {
     case focusAppWindow(pid: Int32)
     case send(DeviceID, String)
     case grab(DeviceID, String)
+    case developer(DeviceID, String)
     case control(DeviceID, PhoneControl)
     case media(DeviceID, MediaMode)
     case everyday30(DeviceID)
@@ -298,6 +299,15 @@ public enum MenuBuilder {
             rows.append(.item(MenuItemModel("Grab from Device", icon: MenuIcon("square.and.arrow.down"), enabled: connected && adb, children: [
                 .item(MenuItemModel("Copy Latest Photo", icon: MenuIcon("photo"), action: .grab(id, "photo"))),
                 .item(MenuItemModel("Copy Latest Screenshot", icon: MenuIcon("camera.viewfinder"), action: .grab(id, "screenshot")))
+            ])))
+            rows.append(.item(MenuItemModel("Developer Tools", icon: MenuIcon("hammer"), enabled: connected && adb, children: [
+                .item(MenuItemModel("Open Deep Link…", icon: MenuIcon("link"), action: .developer(id, "link"))),
+                .item(MenuItemModel("Toggle Dark Mode", icon: MenuIcon("circle.lefthalf.filled"), action: .developer(id, "dark"))),
+                .item(MenuItemModel("Clean Status Bar", icon: MenuIcon("rectangle.topthird.inset.filled"), action: .developer(id, "clean"))),
+                .item(MenuItemModel("Restore Status Bar", icon: MenuIcon("arrow.uturn.backward"), action: .developer(id, "restore"))),
+                .item(MenuItemModel("Live App Log…", icon: MenuIcon("terminal"), action: .developer(id, "log"))),
+                .item(MenuItemModel("Clear App Data…", icon: MenuIcon("eraser"), action: .developer(id, "clear"))),
+                .item(MenuItemModel("Uninstall App…", icon: MenuIcon("trash"), action: .developer(id, "uninstall")))
             ])))
             let controls: [MenuEntry] = PhoneControl.allCases.map { control in
                 .item(MenuItemModel(control.details.0, icon: MenuIcon(control.details.1), action: .control(id, control)))

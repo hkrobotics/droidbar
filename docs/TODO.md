@@ -7,7 +7,6 @@ Ideas agreed as worth building, not yet designed. When one is taken up, its desi
 
 ## Later
 
-- [ ] **Developer tools.** Open a deep link, toggle dark mode, a clean status bar for screenshots, a live log for one app, clear data or uninstall.
 - [ ] **Background recording.** Record with no window and an optional time limit.
 - [ ] **Crop and lock orientation** as Profile options.
 

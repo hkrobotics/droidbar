@@ -58,6 +58,18 @@ enum RunAction {
             guard rest.count == 4, let data = await manager.grab(target, kind: rest[2]) else { return fail("No image") }
             do { try data.write(to: URL(fileURLWithPath: rest[3]), options: .withoutOverwriting) }
             catch { return fail(error.localizedDescription) }
+        case "developer":
+            guard rest.count >= 3 else { return fail(usage) }
+            let kind = rest[2]
+            let value = rest.count > 3 ? rest[3] : ""
+            if ["clear", "uninstall"].contains(kind), !rest.contains("--confirm") { return fail("Requires --confirm") }
+            if kind == "log" {
+                guard let stream = await manager.appLog(target, package: value) else { return fail("App unavailable") }
+                Task { try? await Task.sleep(for: .seconds(10)); stream.stop() }
+                var count = 0
+                for await _ in stream.lines { count += 1 }
+                print(count)
+            } else if await !manager.developer(target, kind: kind, value: value) { return fail("Developer command failed") }
         case "boot-simulator": await manager.simulatorAction(target, .boot)
         case "shutdown-simulator": await manager.simulatorAction(target, .shutDown)
         case "start-emulator": await manager.startEmulator(target)

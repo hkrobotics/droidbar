@@ -81,3 +81,8 @@ import Testing
 @Test func distinctAppPreferences() {
     #expect(AppWindow.preferenceKey("a", "pkg") != AppWindow.preferenceKey("b", "pkg"))
 }
+
+@Test func developerPackageValidation() {
+    #expect(DeviceManager.developerScript("clear", value: "com.example; exit") == nil)
+    #expect(DeviceManager.developerScript("log", value: "com.example") == "pidof -s com.example")
+}

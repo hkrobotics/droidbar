@@ -250,6 +250,26 @@ final class StatusController {
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.writeObjects([image])
             }
+        case let .developer(id, kind):
+            var value = ""
+            if ["link", "log", "clear", "uninstall"].contains(kind) {
+                guard let input = prompt(title: "Developer Tools", message: kind == "link" ? "Deep link" : "Android package name", placeholder: "", initial: "", button: "Continue") else { return }
+                value = input
+            }
+            if kind == "clear" || kind == "uninstall" {
+                let label = kind == "clear" ? "Clear App Data" : "Uninstall App"
+                guard confirm(label + "?", info: "This removes data for \(value) on \(id).", button: label) else { return }
+            }
+            Task {
+                if kind == "log", let stream = await manager.appLog(id, package: value) {
+                    showLog(stream, title: value)
+                    return
+                }
+                let succeeded = kind == "log" ? false : await manager.developer(id, kind: kind, value: value)
+                if !succeeded {
+                    notifier.notify(title: "Developer command failed", body: kind == "clean" ? "Allow demo mode in Developer options first." : "Check the Device and app.")
+                }
+            }
         case let .control(id, control):
             Task {
                 if await !manager.control(id, control) { notifier.notify(title: control.details.0, body: "Device command failed") }
@@ -536,5 +556,32 @@ extension StatusController {
             let key = AppWindow.preferenceKey(row.deviceID, package)
             if UserDefaults.standard.array(forKey: key) as? [Int] != frame { UserDefaults.standard.set(frame, forKey: key) }
         }
+    }
+}
+
+extension StatusController {
+    private func showLog(_ stream: LineStream, title: String) {
+        let alert = NSAlert()
+        alert.messageText = title
+        alert.addButton(withTitle: "Stop")
+        let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 620, height: 360))
+        scroll.hasVerticalScroller = true
+        let text = NSTextView(frame: scroll.bounds)
+        text.isEditable = false
+        text.isVerticallyResizable = true
+        scroll.documentView = text
+        alert.accessoryView = scroll
+        let reader = Task {
+            for await line in stream.lines {
+                text.textStorage?.append(NSAttributedString(string: line + "\n"))
+                if let storage = text.textStorage, storage.length > 100000 {
+                    storage.deleteCharacters(in: NSRange(location: 0, length: 50000))
+                }
+                text.scrollToEndOfDocument(nil)
+            }
+        }
+        alert.runModal()
+        reader.cancel()
+        stream.stop()
     }
 }

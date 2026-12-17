@@ -361,3 +361,36 @@ extension DeviceManager {
         return result.succeeded && !result.stdout.isEmpty ? result.stdout : nil
     }
 }
+
+extension DeviceManager {
+    static func developerScript(_ kind: String, value: String) -> String? {
+        switch kind {
+        case "link":
+            guard URL(string: value)?.scheme != nil else { return nil }
+            return "am start -a android.intent.action.VIEW -d " + CustomCommandRunner.shellQuote(value)
+        case "dark": return "if cmd uimode night | grep -qi yes; then cmd uimode night no; else cmd uimode night yes; fi"
+        case "clean":
+            let demo = "am broadcast -a com.android.systemui.demo -e command "
+            return "[ $(settings get global sysui_demo_allowed) = 1 ] && " + demo + "enter && " + demo + "clock -e hhmm 0941 && " + demo + "battery -e level 100 -e plugged false && " + demo + "notifications -e visible false"
+        case "restore": return "am broadcast -a com.android.systemui.demo -e command exit"
+        case "clear", "uninstall", "log":
+            guard value.wholeMatch(of: /[a-zA-Z][a-zA-Z0-9_]*(\.[a-zA-Z0-9_]+)+/) != nil else { return nil }
+            return kind == "log" ? "pidof -s " + value : "pm " + kind + " --user current " + value
+        default: return nil
+        }
+    }
+
+    public func developer(_ id: DeviceID, kind: String, value: String) async -> Bool {
+        guard let script = Self.developerScript(kind, value: value) else { return false }
+        let result = await deviceCommand(id, ["shell", script], timeout: .seconds(30))
+        return result.succeeded && !result.output.contains("Error:") && !result.output.contains("Failure")
+    }
+
+    public func appLog(_ id: DeviceID, package: String) async -> LineStream? {
+        guard let script = Self.developerScript("log", value: package), let adb = tools.url(.adb),
+              let serial = adbSerial(for: .device(id)) else { return nil }
+        let result = await deviceCommand(id, ["shell", script])
+        guard let pid = Int(result.stdout.trimmingCharacters(in: .whitespacesAndNewlines)), pid > 0 else { return nil }
+        return try? env.lineStream(adb, ["-s", serial, "logcat", "-b", "main", "--pid=\(pid)", "-T", "1"])
+    }
+}
