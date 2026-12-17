@@ -152,3 +152,13 @@ public struct InstallOutcome: Sendable, Equatable {
         self.detail = detail
     }
 }
+
+extension Profile {
+    func backgroundRecording(seconds: Int?) -> Profile {
+        var result = self
+        result.options.removeAll { ["--time-limit", "--no-window", "--no-playback", "--window-height", "--window-width"].contains(String(ScrcpyArguments.key(of: $0))) }
+        result.options += ["--no-window", "--no-playback"]
+        if let seconds { result.options.append("--time-limit=" + String(seconds)) }
+        return result
+    }
+}

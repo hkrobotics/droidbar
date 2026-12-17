@@ -103,12 +103,15 @@ enum RunAction {
             }
         case "record":
             guard rest.count >= 4, let android = androidTarget(rest[1], rest[2]), let seconds = Double(rest[3]) else { return fail(usage) }
-            await manager.record(android)
+            if rest.contains("--background") {
+                guard case let .device(id) = android, let limit = Int(rest[3]), limit > 0 else { return fail(usage) }
+                await manager.recordBackground(id, seconds: limit)
+            } else { await manager.record(android) }
             guard let path = await manager.recordingPath(android) else {
                 return fail(await manager.snapshot().message ?? "recording did not start")
             }
             print("recording to \(path)")
-            try? await Task.sleep(for: .seconds(seconds))
+            try? await Task.sleep(for: .seconds(seconds + (rest.contains("--background") ? 2 : 0)))
             // The same Stop Recording the menu uses: SIGTERM, then wait for scrcpy to finish the file.
             await manager.stop(android)
             for await item in events {

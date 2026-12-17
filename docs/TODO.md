@@ -7,7 +7,6 @@ Ideas agreed as worth building, not yet designed. When one is taken up, its desi
 
 ## Later
 
-- [ ] **Background recording.** Record with no window and an optional time limit.
 - [ ] **Crop and lock orientation** as Profile options.
 
 ## Sound and camera

@@ -86,3 +86,9 @@ import Testing
     #expect(DeviceManager.developerScript("clear", value: "com.example; exit") == nil)
     #expect(DeviceManager.developerScript("log", value: "com.example") == "pidof -s com.example")
 }
+
+@Test func backgroundLimit() {
+    let profile = Profile(name: "Test", options: ["--time-limit=5"])
+    #expect(profile.backgroundRecording(seconds: 3).options == ["--no-window", "--no-playback", "--time-limit=3"])
+    #expect(profile.backgroundRecording(seconds: nil).options == ["--no-window", "--no-playback"])
+}

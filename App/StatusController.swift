@@ -270,6 +270,11 @@ final class StatusController {
                     notifier.notify(title: "Developer command failed", body: kind == "clean" ? "Allow demo mode in Developer options first." : "Check the Device and app.")
                 }
             }
+        case let .background(id):
+            guard let input = prompt(title: "Record in Background", message: "Time limit in seconds. Leave blank to record until stopped.", placeholder: "Unlimited", initial: "", button: "Record") else { return }
+            let limit = Int(input)
+            guard input.isEmpty || (limit ?? 0) > 0 else { NSSound.beep(); return }
+            Task { await manager.recordBackground(id, seconds: limit) }
         case let .control(id, control):
             Task {
                 if await !manager.control(id, control) { notifier.notify(title: control.details.0, body: "Device command failed") }

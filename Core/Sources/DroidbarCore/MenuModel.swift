@@ -56,6 +56,7 @@ public enum MenuAction: Hashable, Sendable {
     case send(DeviceID, String)
     case grab(DeviceID, String)
     case developer(DeviceID, String)
+    case background(DeviceID)
     case control(DeviceID, PhoneControl)
     case media(DeviceID, MediaMode)
     case everyday30(DeviceID)
@@ -321,6 +322,8 @@ public enum MenuBuilder {
                 .item(MenuItemModel(mode.title, icon: MenuIcon(mode == .mic ? "mic" : "speaker.wave.2"), action: .media(id, mode)))
             }
             rows.append(.item(MenuItemModel("Sound", icon: MenuIcon("speaker.wave.2"), enabled: connected && scrcpy && adb && !mirroring, children: sound)))
+            rows.append(.item(MenuItemModel("Record in Background…", icon: MenuIcon("video.slash"), action: .background(id),
+                                            enabled: connected && scrcpy && adb && !mirroring)))
             rows.append(recordItem(.device(id), recording: device.isRecording, stopping: device.isStopping,
                                    canStart: scrcpy && adb && !mirroring && device.status != .connecting))
         }

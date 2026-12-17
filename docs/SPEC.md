@@ -253,3 +253,7 @@ Sample visible App Window bounds every second only while open. Store per Device 
 ### Developer tools
 
 developer <id> link <URI>, dark, clean, restore, log <package>, clear <package> --confirm or uninstall <package> --confirm. Use Android demo mode for a fixed clock and full battery, restoring the prior permission by refusing to enable demo mode unless allowed. Stream only the selected running process, with bounded in-memory history. Confirm destructive operations.
+
+### Background recording
+
+Record in Background prompts for a positive number of seconds or blank for unlimited. Stop Recording ends either kind. record device <id> <seconds> --background also gives scrcpy a time limit.

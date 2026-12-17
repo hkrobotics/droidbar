@@ -1037,3 +1037,16 @@ extension DeviceManager {
         return started
     }
 }
+
+extension DeviceManager {
+    public func recordBackground(_ id: DeviceID, seconds: Int?) {
+        let config = configManager.config
+        guard let device = config.device(id), let serial = adbSerial(for: .device(id)),
+              let selected = config.defaultProfile(for: device),
+              let profile = selected.showsScreen ? selected : config.everydayProfile else { return }
+        _ = launch(.device(id), adbSerial: serial, name: device.displayName,
+                   profile: profile.backgroundRecording(seconds: seconds), overrides: device.overrides,
+                   recording: true, restartAttempt: 0)
+        publish()
+    }
+}
