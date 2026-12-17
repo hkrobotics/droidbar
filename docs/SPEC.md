@@ -5,7 +5,7 @@ Terms in capitals are defined in `GLOSSARY.md`.
 ## Shape
 
 - Native Swift 6, macOS 14 minimum, menu-bar only (`LSUIElement`), bundle ID `com.hkumar.droidbar`, app name `Droidbar`.
-- AppKit `NSStatusItem` with an `NSMenu` subclass for the menu. SwiftUI only for the Settings and Pair windows, created when first opened.
+- AppKit `NSStatusItem` with an `NSMenu` subclass for the menu. SwiftUI only for the Settings, Pair and All Apps windows, created when first opened.
 - Two layers:
   - `Core/`: a local Swift package, `DroidbarCore`, with no AppKit. It holds everything that can be unit-tested: running tools, parsing their output, the config file, Scan, choosing which connection to keep, building scrcpy arguments. Tested with `swift test`.
   - `App/`: the app target. Menu, windows, process lifetime, wake and network observers.
@@ -45,21 +45,11 @@ Per Device: serial (absent for a Pending Device), nickname, last IP, Kind overri
 ## Mirroring
 
 - One scrcpy process per Device, started directly and not waited on. Several can run at once.
-- Arguments = the Device's default Profile, then its overrides, then `--window-title=<nickname>` and `--serial`.
-- The window opens at 80% of the main display's height (`--window-height`), unless the Profile sizes the window itself. scrcpy's own default is the video's pixel size, which is small on a Retina display.
-- Default Profiles (all editable in the config; the user will prune them):
-
-| Profile | Options |
-|---|---|
-| Balanced | `--max-size=1080 --max-fps=60 --video-bit-rate=8M` |
-| Sharp | `--max-fps=60 --video-bit-rate=16M` |
-| Light | `--max-size=720 --max-fps=30 --video-bit-rate=2M` |
-| TV | `--max-size=480 --max-fps=15 --video-bit-rate=2M --keyboard=uhid` |
-| Screen off | Balanced plus `--turn-screen-off --stay-awake` |
-| Record | Balanced plus `--record=<recordings folder>/<nickname>-<timestamp>.mp4` |
-
-- Phones default to Balanced, TVs to TV.
-- Per-Device overrides, shown as checkmark items and saved: resolution cap, audio (default off: `--no-audio`), always on top (default on), screen off, stay awake.
+- Arguments = the Device's default Profile, then its overrides that are set, then `--window-title=<nickname>` and `--serial`.
+- The window opens at 80% of the main display's height (`--window-height`, in pixels), unless the Profile sizes the window itself or has none (`--fullscreen`, `--no-video`, `--no-window`). scrcpy's own default is the video's pixel size, which is small on a Retina display.
+- Default Profiles: see "Profiles by purpose" under Stage 5 (stages 1–3 had Balanced, Sharp, Light, TV, Screen off and Record). All are editable in the config; the user will prune them.
+- Phones default to Everyday, TVs to TV.
+- Per-Device overrides, shown as checkmark items and saved: resolution cap, audio, always on top, screen off, stay awake. The last four are three-state since stage 5 (see there).
 - Clicking a Device row: not Connected, connect and then mirror; Connected, mirror; Mirroring, bring its window to the front.
 - Mirror All starts every Connected Device's default Profile; Stop All Mirroring ends every session.
 - If scrcpy exits with an error (not closed by the user), reconnect and restart it, up to 3 tries (stage 3; the rule is under Stage 3).
@@ -89,7 +79,7 @@ VIRTUAL DEVICES
 - Every row has an SF Symbol. A Device row has two lines: its name, then what it is doing and how it is reached. Its icon is the Kind's symbol, tinted green when Connected, blue when Mirroring, red when recording, orange when it needs the user (pairing, or allowing debugging), and dimmed otherwise.
 - Short right-hand status ("Running", "Booted", the default Profile, the resolution) is a badge.
 - Devices: Connected first, then most recently used.
-- Device submenu, in groups: the address line; Mirror (Stop Mirroring while Mirroring), Mirror With ▸, Record, Screenshot to Clipboard; "Mirroring Options" (Default Profile ▸, Resolution ▸, Audio, Always on Top, Turn Device Screen Off, Keep Device Awake); "Connection" (Connect or Disconnect, Pair…, Auto-connect, Pinned Port, Port Reverses ▸); then Custom Commands ▸, Rename…, Forget….
+- Device submenu, in groups: the address line; Mirror (Stop Mirroring while Mirroring), Mirror With ▸, Open App ▸, Record, Screenshot to Clipboard, Use Mac Keyboard & Mouse; "Mirroring Options" (Default Profile ▸, Resolution ▸, Audio, Always on Top, Turn Device Screen Off, Keep Device Awake); "Notifications" (Show Notifications on Mac); "Connection" (Connect or Disconnect, Pair…, Auto-connect, Pinned Port, Port Reverses ▸); then Custom Commands ▸, Rename…, Forget….
 - Rows that depend on status are one row whose title changes (Mirror / Stop Mirroring, Connect / Disconnect, Start / Stop), so a status change keeps the menu's shape and open submenus stay open.
 - The shared Port Reverse list is edited in Settings, not in the menu.
 - The menu is built from a snapshot and refreshed when it opens. Slow work (connect, Scan) runs off the main thread and updates the open menu in place; do not rebuild when nothing changed, because rebuilding closes open submenus.
@@ -117,7 +107,7 @@ VIRTUAL DEVICES
 - Auto-restart of Mirroring. Observed with scrcpy 5.1: SIGTERM (Stop Mirroring) and closing the window exit 0; the Device going away exits 2; failing to start exits 1. The rule (`MirrorRestartPolicy`): a session droidbar started that exits with a failure (any non-zero status except death by SIGTERM, SIGINT, SIGKILL or SIGHUP, which mean someone stopped it) and was not stopped with Stop Mirroring is restarted with the same Profile after 1, 2, then 4 s, reconnecting first if needed; after 3 failed tries it gives up, shows a message and a notification. A session that ran 30 s resets the count. A start that cannot happen (Device gone) counts as a failed try. Recordings are never restarted, so a recording is never silently split into several files. Sessions found running at launch have no known exit status and are not restarted.
 - Stop Mirroring and Stop Recording send SIGTERM. scrcpy handles it like closing the window and finalizes a recording, but only once its event loop wakes: at once while the screen changes, up to tens of seconds on an idle screen. Meanwhile the row says "Stopping…" or "Finishing Recording…". Spawned tools get default signal dispositions and an empty signal mask, so an ignored SIGTERM is never inherited.
 - Screenshot to Clipboard (Device and running emulator submenus): `adb -s <addr> exec-out screencap -p`, read byte for byte, checked for the PNG signature, put on the pasteboard as PNG; checkmark on success, notification on failure.
-- Record (Device and running emulator submenus): mirrors with the default Profile (emulators: Balanced) plus `--record=<recordings folder>/<name>-<yyyyMMdd-HHmmss>.mp4`, creating the folder. The row reads "Stop Recording" while it runs. When scrcpy exits the file is revealed in Finder; a non-zero exit adds a notification that the file may be incomplete. Mirroring with the "Record" Profile is also tracked as a recording.
+- Record (Device and running emulator submenus): mirrors with the default Profile (emulators: Everyday; since stage 5, a Profile that shows no screen, such as Listen or Camera, records with Everyday instead) plus `--record=<recordings folder>/<name>-<yyyyMMdd-HHmmss>.mp4`, creating the folder. The row reads "Stop Recording" while it runs. When scrcpy exits the file is revealed in Finder; a non-zero exit adds a notification that the file may be incomplete. Mirroring with the "Record" Profile is also tracked as a recording.
 - Install APK by dropping `.apk` files on the status item: one Connected Device or running emulator installs there (`adb -s <addr> install -r <path>`, 180 s timeout); several show a small menu to pick; none shows a notification. Success flashes the checkmark; failure notifies with the tail of adb's output.
 - Departure: running emulators also get Mirror and Stop Mirroring (besides Record and Screenshot), through the same session code as Devices, so recording and the restart rule can be checked against an emulator.
 
@@ -143,31 +133,34 @@ A Profile gains a one-line `description` and an SF Symbol `icon`, both shown in 
 | TV | `tv` | `--max-size=480 --max-fps=15 --video-bit-rate=2M --keyboard=uhid --no-audio --always-on-top` |
 
 - Record is no longer a Profile (it is a menu action); "Screen off" became Desk. Phones default to Everyday, TVs to TV.
-- If a Profile fails to start because the device lacks something it needs (H.265, camera, UHID), the menu message names the Profile and the reason from scrcpy's output, and Mirroring is not auto-restarted for that failure.
-- Per-Device overrides become three-state: unset means "what the Profile says". The menu shows the effective value (default Profile plus override) and a click sets the override to the opposite. Audio and Always on Top are no longer forced on every Profile.
-- Migration, once, when the config has no `configVersion` or one below 2: Profiles whose name and options still equal the old defaults are replaced by the new set (Balanced→Everyday, Sharp→Crisp, Light→Weak Wi-Fi, Screen off→Desk, Record removed), a Device's default Profile name is mapped the same way, edited or user-made Profiles are kept, and override values equal to the old defaults (audio off, always on top on, screen off off, stay awake off) become unset. Then `configVersion` is 2.
-- Settings edits a Profile with controls (resolution, frame rate, bitrate, codec, audio, always on top, screen off, stay awake, show touches, view only, fullscreen, source: screen / back camera / front camera / audio only) plus an "Extra options" field for anything else. Options the controls do not understand are preserved in that field.
+- If a Profile fails to start because the device lacks something it needs (H.265, camera, UHID), the menu message names the Profile and the reason from scrcpy's output, and Mirroring is not auto-restarted for that failure. The reason is the first `[server] ERROR:` line of the session's part of the scrcpy log (else the first local `ERROR:` that says more than "connection failed"), shortened ("the device has no AV1 video encoder"); a notification says the same. The rule (`MirrorRestartPolicy`): a session the user started (not a restart) that exits within 4 s with status 1, or with any failure status and a server error in its log, is not restarted. Measured on the Redmi: `--video-codec=av1` exits 1 after about 2 s; `--camera-id=9` exits 2 after about 1 s with `[server] ERROR: Camera with id 9 not found`. A status 2 with no server error (the Device went away) is restarted as before.
+- Per-Device overrides become three-state: unset means "what the Profile says". The menu shows the effective value (default Profile plus override) and a click sets the override to the opposite; when the opposite is what the Profile says, the override is unset instead. A set override shows "Changed for this Device" under the row. Audio and Always on Top are no longer forced on every Profile. Unset overrides are not written to the file.
+- Migration, once, when the config has no `configVersion` or one below 2: Profiles whose name and options still equal the old defaults are replaced by the new set (Balanced→Everyday, Sharp→Crisp, Light→Weak Wi-Fi, Screen off→Desk, Record removed), a Device's default Profile name is mapped the same way, edited or user-made Profiles are kept, and override values equal to the old defaults (audio off, always on top on, screen off off, stay awake off) become unset. Then `configVersion` is 2. The new defaults come first, then the kept Profiles in their old order; a new default whose name a kept Profile already has (an edited TV, a user's own Gaming) is left out. A Device whose old default was edited and kept keeps its name. The migrated file is saved at once; `--dump-state` migrates in memory only.
+- Settings edits a Profile with controls (resolution, frame rate, bitrate, codec, audio, always on top, screen off, stay awake, show touches, view only, fullscreen, source: screen / back camera / front camera / audio only) plus an "Extra options" field for anything else, and its name, description and icon. Options the controls do not understand are preserved in that field. Only the long `--key=value` forms are read into controls (`-m1024` stays an extra option). "Audio only" is `--no-video`; Listen's `--audio-source=playback --audio-dup` stay extra options. Saving writes the controls' options first in a fixed order, then the extra ones.
 
 ### App Windows
 
 - An App Window runs one Android app on its own virtual screen in a resizable Mac window, leaving the Device's own screen free: `--new-display=<W>x<H>/<dpi> --flex-display --start-app=<package> --no-audio --window-title="<App> · <Device>"`.
-- It opens desktop-shaped: 80% of the main display's height, 16:10, capped at 90% of its width. The virtual screen starts at the window's pixel size. The density defaults to 240 and is `appWindowDPI` in the config.
-- Device submenu "Open App ▸": pinned apps, then up to 5 recently opened, then "All Apps…" and "New Desktop" (the same virtual screen with no app). Open App Windows are listed at the top with a checkmark; clicking one brings it to the front.
+- It opens desktop-shaped: 80% of the main display's height, 16:10, capped at 90% of its width (the height then follows the 16:10 shape), both sides rounded down to a multiple of 8. The virtual screen starts at the window's pixel size; no `--window-width/height` is passed: scrcpy 5.1 refuses them with `--flex-display` and opens the window at the video's pixel size. When the Device's encoder cannot take that size, scrcpy itself retries smaller (seen on the emulator: 2832x1768 asked, 1840x1136 used), and the window opens smaller. The density defaults to 240 and is `appWindowDPI` in the config.
+- Device submenu "Open App ▸": pinned apps, then up to 5 recently opened, then "All Apps…" and "New Desktop" (the same virtual screen with no app). Open App Windows are listed at the top with a checkmark; clicking one brings it to the front. The submenu's shape changes when an App Window opens or closes (accepted). Opening an app connects first when needed, like Mirror.
 - "All Apps…" opens a searchable window listing the Device's apps (user apps first, system apps behind a switch), from `scrcpy --list-apps`, cached per Device for the session with a Refresh button and a spinner while loading. Clicking an app opens it; a star pins it.
+- Listen opens no window, and scrcpy 5.1 with `--no-video` ignores SIGTERM and SIGINT (nothing wakes its event loop). Stop Mirroring sends SIGTERM and, for a windowless session, SIGKILL 2 s later; that also ends its adb and server processes, and there is nothing to finalize since recordings always have a screen.
 - Several App Windows can be open per Device, alongside ordinary Mirroring. They are tracked so Stop All Mirroring closes them and the menu-bar icon counts them as Mirroring; they are not auto-restarted. Closing the window ends the app on the virtual screen (scrcpy's default).
-- Pinned and recent apps are stored per Device in the config as package plus display name.
+- Pinned and recent apps are stored per Device in the config as package plus display name (`pinnedApps`, `recentApps`; the 10 most recent are kept). An app's name comes from the cached `--list-apps` result, else a remembered pinned or recent app, else the package's last part capitalised; `--list-apps` is never run just for a name.
+- An App Window's output goes to `~/Library/Logs/Droidbar/scrcpy-app-<device>.log`; a failure shows the reason from it in the menu.
 
 ### Notification Mirroring
 
 - A per-Device switch, off by default: "Show Notifications on Mac".
-- While the Device is Connected and the switch is on, one long-running `adb logcat -b events -v raw -T 1 notification_enqueue:I *:S` stream is read line by line. No polling: each line is the Device announcing a notification. The stream is restarted when the Device reconnects and stopped when it disconnects or the switch goes off.
+- While the Device is Connected and the switch is on, one long-running `adb logcat -b events -v raw -T <now> notification_enqueue:I *:S` stream is read line by line. `<now>` is the Mac's time in seconds since 1970 (`-T 1` would replay the last old notification each time the stream starts). No polling: each line is the Device announcing a notification. The stream is started or restarted (on a new connection) by the refresh that runs at launch, when the menu opens, on wake and on network change, and stopped when the Device disconnects (the stream ends with its connection) or the switch goes off. The process is ended with SIGTERM (SIGKILL a second later) when stopped, so reconnecting never leaks a logcat.
+- Raw lines look like `[uid,pid,package,id,tag,user,Notification(... flags=0x.. ...),status]`; a tag may contain commas. Android 16 prints the flags by name (`flags=LOCAL_ONLY|GROUP_SUMMARY`) or as `flags=0`; all three forms are read. The matching `dumpsys` record is found by its key, `<user>|<package>|<id>|<tag>|<uid>`, else by package and id.
 - Each line gives the package, id and flags. Ongoing notifications (flag 0x2) and group summaries (flag 0x200) are ignored. After a 400 ms pause to coalesce bursts, one `dumpsys notification --noredact` is read to get the matching record's title, text and importance; importance below 3 is ignored.
-- The Mac notification's title is "<App name> · <Device>", subtitle the notification's title, body its text. The same key with the same text is not shown twice. Clicking it opens that app in an App Window.
+- The Mac notification's title is "<App name> · <Device>", subtitle the notification's title, body its text. The same key with the same text is not shown twice. Clicking it opens that app in an App Window. The permission prompt comes when the switch is first turned on. When macOS does not allow Droidbar's notifications, mirrored ones are dropped (no alert) and the switch's row says "Allow Droidbar in System Settings › Notifications" under it (a subtitle, so the menu keeps its shape).
 - Notification contents are never logged, written to disk or included in `--dump-state`.
 
 ### Keyboard and mouse only
 
-- Device submenu "Use Mac Keyboard & Mouse" starts `scrcpy --otg` for a Device connected by USB (disabled with a hint otherwise). It needs no Mirroring and is tracked like a session so it can be stopped.
+- Device submenu "Use Mac Keyboard & Mouse" starts `scrcpy --otg --window-title="Keyboard & Mouse · <Device>" --serial=<usb serial>` for a Device connected by USB (disabled with a hint otherwise). It needs no Mirroring and is tracked like a session so it can be stopped: the row reads "Stop Keyboard & Mouse" while it runs, and Stop All Mirroring ends it too.
 
 ## Not scheduled
 
@@ -186,3 +179,10 @@ The app binary accepts `--dump-state`: it loads the config, resolves tools, quer
 - `record device|emulator <id> <seconds>`: starts a recording, stops it after `<seconds>` with Stop Recording's SIGTERM, waits for scrcpy to exit and prints the file; fails if the file is missing or scrcpy did not exit with 0
 - `mirror device|emulator <id> <seconds>`: mirrors for `<seconds>`, printing each scrcpy start and exit with its status and the restart decision (kill scrcpy or the device meanwhile to watch the restart rule), then stops and waits for the exit
 - `install-apk <path.apk> [<adb serial>]`: installs on the only Connected Device or running emulator, or on the one named
+- `mirror … --profile <name>`: mirrors with that Profile instead of the default one; the action also ends when the session ends for good on its own (a Profile that cannot start prints `failedToStart` and the message)
+- `<device id>` in the next three may also be `emulator:<avd>` for a running emulator (the menu offers these for Devices only).
+- `list-apps <device id> [--names]`: reads `--list-apps` through the All Apps window's code and prints only the counts, unless `--names` is given
+- `open-app <device id> <package>|desktop [<seconds>]`: opens an App Window through the menu's code, keeps it open for `<seconds>` (default 4), closes it and prints scrcpy's exit status
+- `watch-notifications <device id> <seconds> [--show <package>]`: turns Notification Mirroring on for the Device in the given config (for an emulator, starts the stream without a switch), reads the stream for `<seconds>` and prints what would be shown. Contents are printed only for the package named with `--show` (use `com.android.shell` with `adb shell "cmd notification post -t 'Title' tag 'Text'"`); others are only counted.
+
+`--dump-state` also includes, per Device, the effective switches, Notification Mirroring (`notifications`, and `notificationsStreaming`, always false there since it never starts streams), pinned and recent apps; the Profiles with their descriptions and icons; and open App Windows. Never notification contents.
