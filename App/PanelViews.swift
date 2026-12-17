@@ -481,7 +481,7 @@ extension MenuAction {
     /// pressed several times (volume).
     var keepsPanelOpen: Bool {
         switch self {
-        case .setDefaultProfile, .setMaxSize, .control: true
+        case .setDefaultProfile, .setMaxSize, .control, .cameraZoom: true
         default: isSwitch
         }
     }

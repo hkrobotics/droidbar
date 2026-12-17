@@ -98,3 +98,42 @@ import Testing
     #expect(ProfileControls(options: options).options == options)
     #expect(!ProfileControls(options: ["--crop=10:0:0:0"]).validFrame)
 }
+
+@Test func muteSelectionPreservesHiddenPackages() {
+    var selection = MutedApps(["hidden", "first"])
+    selection.toggle("first")
+    selection.toggle("second")
+    #expect(selection.packages == ["hidden", "second"])
+}
+
+@Test func notificationLookupDeadlines() {
+    let event = ContinuousClock.now
+    let first = NotificationStream.deadline(after: event, lastLookup: nil)
+    #expect(first == event + .milliseconds(400))
+    for offset in [10, 900, 1999] {
+        #expect(NotificationStream.deadline(after: first + .milliseconds(offset), lastLookup: first) == first + .seconds(2))
+    }
+    #expect(NotificationStream.deadline(after: first + .seconds(3), lastLookup: first) == first + .milliseconds(3400))
+}
+
+@Test func privateUnicodeInput() async {
+    let fixture = "नमस्ते\n世界🙂"
+    #expect(DeviceManager.sendArguments("text", value: fixture) == nil)
+    let bytes = Data(fixture.utf8)
+    let check = "test \"$(wc -c)\" -eq \(bytes.count)"
+    #expect(await ProcessRunner().sendPrivateInput(bytes, to: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", check]))
+}
+
+@Test func cameraZoomSettings() throws {
+    var device = try JSONDecoder().decode(DeviceConfig.self, from: Data(#"{"serial":"fixture"}"#.utf8))
+    #expect(device.cameraZoom == .normal)
+    #expect(MediaMode.back.options(zoom: device.cameraZoom) == MediaMode.back.options)
+    device.cameraZoom = .five
+    let encoded = try JSONEncoder().encode(device)
+    #expect(try JSONDecoder().decode(DeviceConfig.self, from: encoded).cameraZoom == .five)
+    for mode in [MediaMode.front, .back, .torch, .cameraRecord, .webcam] {
+        #expect(mode.options(zoom: .five).contains("--camera-zoom=5"))
+        #expect(mode.options(zoom: .double).contains("--camera-zoom=2"))
+    }
+    #expect(MediaMode.listen.options(zoom: .five) == MediaMode.listen.options)
+}

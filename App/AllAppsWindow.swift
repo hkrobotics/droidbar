@@ -11,6 +11,9 @@ final class AllAppsModel {
     var apps: [AndroidApp] = []
     var loading = false
     var error: String?
+    var pickerTitle: String?
+    var muted: MutedApps?
+    var save: (() -> Void)?
     var query = ""
     var showSystem = false
     /// Packages pinned to the Device's "Open App" menu.
@@ -64,6 +67,15 @@ struct AllAppsView: View {
             content
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
         }
+        .safeAreaInset(edge: .bottom) {
+            if let muted = model.muted {
+                HStack {
+                    Text("\(muted.packages.count) muted")
+                    Spacer()
+                    Button("Save") { model.save?() }
+                }.padding(12)
+            }
+        }
         .frame(minWidth: 420, idealWidth: 460, minHeight: 360, idealHeight: 560)
         .onAppear { searchFocused = true }
         .onChange(of: model.focusRequest) { searchFocused = true }
@@ -99,7 +111,7 @@ struct AllAppsView: View {
             }
         } else {
             List(model.filtered) { app in
-                AppRow(deviceID: model.deviceID, app: app, icon: icon(app), pinned: model.pinned.contains(app.package), onOpen: { onOpen(app) }, onPin: { onPin(app) })
+                AppRow(deviceID: model.deviceID, app: app, icon: icon(app), pickerTitle: model.pickerTitle, muted: model.muted?.packages.contains(app.package), pinned: model.pinned.contains(app.package), onOpen: { onOpen(app) }, onPin: { onPin(app) })
             }
             .listStyle(.plain)
             if let error = model.error {
@@ -120,21 +132,28 @@ private struct AppRow: View {
     let deviceID: DeviceID
     let app: AndroidApp
     let icon: NSImage?
+    let pickerTitle: String?
+    let muted: Bool?
     let pinned: Bool
     let onOpen: () -> Void
     let onPin: () -> Void
 
     var body: some View {
         HStack(spacing: 10) {
-            if pinned {
-                KeyboardShortcuts.Recorder("", name: .init(AppWindow.preferenceKey(deviceID, app.package)))
+            if let muted {
+                Toggle("Muted", isOn: Binding(get: { muted }, set: { _ in onOpen() }))
+                    .labelsHidden()
+            } else if pickerTitle == nil {
+                if pinned {
+                    KeyboardShortcuts.Recorder("", name: .init(AppWindow.preferenceKey(deviceID, app.package)))
+                }
+                Button(action: onPin) {
+                    Image(systemName: pinned ? "star.fill" : "star")
+                        .foregroundStyle(pinned ? Color.yellow : Color.secondary)
+                }
+                .buttonStyle(.borderless)
+                .help(pinned ? "Unpin from the Open App menu" : "Pin to the Open App menu")
             }
-            Button(action: onPin) {
-                Image(systemName: pinned ? "star.fill" : "star")
-                    .foregroundStyle(pinned ? Color.yellow : Color.secondary)
-            }
-            .buttonStyle(.borderless)
-            .help(pinned ? "Unpin from the Open App menu" : "Pin to the Open App menu")
             Button(action: onOpen) {
                 HStack {
                     Group {
@@ -153,12 +172,12 @@ private struct AppRow: View {
                     if app.isSystem {
                         Text("System").font(.caption2).foregroundStyle(.secondary)
                     }
-                    Image(systemName: "arrow.up.forward.app").foregroundStyle(.secondary)
+                    if pickerTitle == nil { Image(systemName: "arrow.up.forward.app").foregroundStyle(.secondary) }
                 }
                 .contentShape(Rectangle())
             }
             .buttonStyle(.plain)
-            .help("Open \(app.name) in an App Window")
+            .help(pickerTitle ?? "Open \(app.name) in an App Window")
         }
         .padding(.vertical, 2)
     }
@@ -196,12 +215,41 @@ final class AllAppsWindowController {
         }
     }
 
-    private func make(_ device: DeviceRow) -> (window: NSWindow, model: AllAppsModel) {
+    private var picker: NSWindow?
+
+    func pick(_ device: DeviceRow, title: String, muted: [String]? = nil,
+              save: (([String]) -> Void)? = nil, choose: ((AndroidApp) -> Void)? = nil) {
+        picker?.close()
+        let entry = make(device, title: title, choose: choose)
+        picker = entry.window
+        let model = entry.model
+        if let muted {
+            model.muted = MutedApps(muted)
+            model.showSystem = true
+            model.save = { [weak model, weak window = entry.window] in
+                window?.close()
+                if let selection = model?.muted { save?(selection.packages.sorted()) }
+            }
+        }
+        entry.window.title = "\(title) — \(device.name)"
+        NSApp.activate()
+        entry.window.makeKeyAndOrderFront(nil)
+        load(model, refresh: false)
+    }
+
+    private func make(_ device: DeviceRow, title: String? = nil, choose: ((AndroidApp) -> Void)? = nil) -> (window: NSWindow, model: AllAppsModel) {
         let model = AllAppsModel(deviceID: device.id, deviceName: device.name)
         let id = device.id
+        model.pickerTitle = title
         let view = AllAppsView(
             model: model,
-            onOpen: { [weak self] app in self?.open(id, app) },
+            onOpen: { [weak self] app in
+                if model.muted != nil { model.muted?.toggle(app.package) }
+                else if let choose {
+                    self?.picker?.close()
+                    choose(app)
+                } else { self?.open(id, app) }
+            },
             onPin: { [weak self] app in self?.togglePin(model, app) },
             onRefresh: { [weak self] in self?.load(model, refresh: true) }
         )
@@ -212,7 +260,7 @@ final class AllAppsWindowController {
         window.setContentSize(NSSize(width: 460, height: 560))
         window.setFrameAutosaveName("DroidbarAllApps")
         if !window.setFrameUsingName("DroidbarAllApps") { window.center() }
-        windows[id] = (window, model)
+        if title == nil { windows[id] = (window, model) }
         return (window, model)
     }
 

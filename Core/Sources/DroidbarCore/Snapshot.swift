@@ -64,6 +64,7 @@ public struct DeviceRow: Codable, Sendable, Equatable, Identifiable {
     /// Notification Mirroring is switched on.
     public var battery: Battery?
     public var mutedPackages: [String] = []
+    public var cameraZoom: CameraZoom = .normal
     public var everyday30 = false
     public var notifications = false
     /// A `notification_enqueue` stream is running for it.

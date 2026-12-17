@@ -336,6 +336,17 @@ extension DeviceManager {
     }
 
     public func send(_ id: DeviceID, kind: String, value: String) async -> Bool {
+        if kind == "text" {
+            guard !value.isEmpty, let adb = tools.url(.adb), let serial = adbSerial(for: .device(id)) else { return false }
+            let shell = ["-s", serial, "shell", "-T"]
+            if let script = Self.sendArguments(kind, value: value)?.last {
+                return await env.runner.sendPrivateInput(Data((script + "\n").utf8), to: adb, arguments: shell + ["sh"])
+            }
+            guard let helper = env.iconHelper,
+                  await env.runner.run(adb, AppIconFetcher.pushArguments(adbSerial: serial, helper: helper)).succeeded else { return false }
+            let command = "CLASSPATH=\(AppIconFetcher.remotePath) app_process / droidbar.AppIcons clipboard && input keyevent 279"
+            return await env.runner.sendPrivateInput(Data(value.utf8), to: adb, arguments: shell + [command])
+        }
         guard let args = Self.sendArguments(kind, value: value) else { return false }
         return await deviceCommand(id, args, timeout: .seconds(120)).succeeded
     }

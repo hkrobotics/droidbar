@@ -16,6 +16,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
     /// Called when `denied` changes, so the menu can show or hide its hint.
     var onPermissionChange: (() -> Void)?
     /// A mirrored notification was clicked: open that app in an App Window.
+    var onMuteApp: ((DeviceID, String) -> Void)?
     var onOpenApp: ((DeviceID, String) -> Void)?
 
     nonisolated private static let deviceKey = "droidbarDevice"
@@ -26,7 +27,11 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         if !registered {
             center.delegate = self
             let copy = UNNotificationAction(identifier: "copyCode", title: "Copy code", options: [.authenticationRequired])
-            center.setNotificationCategories([UNNotificationCategory(identifier: "verification", actions: [copy], intentIdentifiers: [])])
+            let mute = UNNotificationAction(identifier: "muteApp", title: "Mute on Mac", options: [.authenticationRequired])
+            center.setNotificationCategories([
+                UNNotificationCategory(identifier: "verification", actions: [copy, mute], intentIdentifiers: []),
+                UNNotificationCategory(identifier: "mirrored", actions: [mute], intentIdentifiers: [])
+            ])
             registered = true
         }
         return center
@@ -85,6 +90,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             content.title = notification.macTitle
             if let title = notification.title { content.subtitle = title }
             if let text = notification.text { content.body = text }
+            content.categoryIdentifier = "mirrored"
             if oneTimeCode(content.subtitle + " " + content.body) != nil { content.categoryIdentifier = "verification" }
             content.sound = .default
             content.threadIdentifier = notification.deviceID + "|" + notification.package
@@ -132,9 +138,12 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             return
         }
         let info = response.notification.request.content.userInfo
-        guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
-              let device = info[Self.deviceKey] as? String, let package = info[Self.packageKey] as? String
+        guard let device = info[Self.deviceKey] as? String, let package = info[Self.packageKey] as? String
         else { return }
-        await MainActor.run { onOpenApp?(device, package) }
+        if response.actionIdentifier == "muteApp" {
+            await MainActor.run { onMuteApp?(device, package) }
+        } else if response.actionIdentifier == UNNotificationDefaultActionIdentifier {
+            await MainActor.run { onOpenApp?(device, package) }
+        }
     }
 }

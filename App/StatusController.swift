@@ -35,6 +35,7 @@ final class StatusController {
             guard let self else { return }
             apply(snapshot)
         }
+        notifier.onMuteApp = { id, package in Task { await manager.muteApp(id, package: package) } }
         notifier.onOpenApp = { [weak self] id, package in self?.openApp(id, package: package, name: nil) }
         notifier.refreshPermission()
         for (name, paused) in [(NSWorkspace.willSleepNotification, true), (NSWorkspace.didWakeNotification, false)] {
@@ -245,7 +246,7 @@ final class StatusController {
             } else { value = NSPasteboard.general.string(forType: .string) }
             Task {
                 guard let value, await manager.send(id, kind: kind, value: value) else {
-                    notifier.notify(title: "Send to Device failed", body: "Check the connection and input. Text supports printable ASCII only.")
+                    notifier.notify(title: "Send to Device failed", body: "Check the connection and input. For text, focus an editable field that allows typing or pasting.")
                     return
                 }
             }
@@ -259,25 +260,19 @@ final class StatusController {
                 NSPasteboard.general.writeObjects([image])
             }
         case let .developer(id, kind):
-            var value = ""
-            if ["link", "log", "clear", "uninstall"].contains(kind) {
-                guard let input = prompt(title: "Developer Tools", message: kind == "link" ? "Deep link" : "Android package name", placeholder: "", initial: "", button: "Continue") else { return }
-                value = input
-            }
-            if kind == "clear" || kind == "uninstall" {
-                let label = kind == "clear" ? "Clear App Data" : "Uninstall App"
-                guard confirm(label + "?", info: "This removes data for \(value) on \(id).", button: label) else { return }
-            }
-            Task {
-                if kind == "log", let stream = await manager.appLog(id, package: value) {
-                    showLog(stream, title: value)
-                    return
+            if ["log", "clear", "uninstall"].contains(kind) {
+                guard let device = snapshot.devices.first(where: { $0.id == id }) else { return }
+                let label = kind == "log" ? "Live App Log" : kind == "clear" ? "Clear App Data" : "Uninstall App"
+                allAppsWindow.pick(device, title: label, choose: { [weak self] app in
+                    guard let self else { return }
+                    guard kind == "log" || self.confirm(label + "?", info: "This removes data for \(app.name) on \(device.name).", button: label) else { return }
+                    self.runDeveloper(id, kind: kind, value: app.package)
+                })
+            } else if kind == "link" {
+                if let input = prompt(title: "Developer Tools", message: "Deep link", placeholder: "", initial: "", button: "Continue") {
+                    runDeveloper(id, kind: kind, value: input)
                 }
-                let succeeded = kind == "log" ? false : await manager.developer(id, kind: kind, value: value)
-                if !succeeded {
-                    notifier.notify(title: "Developer command failed", body: kind == "clean" ? "Allow demo mode in Developer options first." : "Check the Device and app.")
-                }
-            }
+            } else { runDeveloper(id, kind: kind, value: "") }
         case let .background(id):
             guard let input = prompt(title: "Record in Background", message: "Time limit in seconds. Leave blank to record until stopped.", placeholder: "Unlimited", initial: "", button: "Record") else { return }
             let limit = Int(input)
@@ -287,6 +282,7 @@ final class StatusController {
             Task {
                 if await !manager.control(id, control) { notifier.notify(title: control.details.0, body: "Device command failed") }
             }
+        case let .cameraZoom(id, zoom): Task { await manager.setCameraZoom(id, zoom: zoom) }
         case let .media(id, mode):
             Task {
                 guard await manager.startMedia(id, mode: mode), mode == .webcam else { return }
@@ -305,10 +301,10 @@ final class StatusController {
             }
         case let .everyday30(id): Task { await manager.toggleEveryday30(id) }
         case let .mute(id):
-            let initial = snapshot.devices.first { $0.id == id }?.mutedPackages.joined(separator: ", ") ?? ""
-            if let names = prompt(title: "Mute Notifications from Apps", message: "Enter package names separated by commas. Clear to mirror all apps.", placeholder: "com.example.app", initial: initial, button: "Save") {
-                Task { await manager.mute(id, packages: names) }
-            }
+            guard let device = snapshot.devices.first(where: { $0.id == id }) else { return }
+            allAppsWindow.pick(device, title: "Mute Notifications from Apps", muted: device.mutedPackages, save: { [manager] names in
+                Task { await manager.mute(id, packages: names.joined(separator: ",")) }
+            })
         case let .toggleNotifications(id):
             // Ask for permission when it is switched on, so the prompt explains itself.
             if snapshot.devices.first(where: { $0.id == id })?.notifications == false { notifier.requestPermission() }
@@ -319,6 +315,19 @@ final class StatusController {
     }
 
     // MARK: Stage 5 actions
+
+    private func runDeveloper(_ id: DeviceID, kind: String, value: String) {
+        Task {
+            if kind == "log", let stream = await manager.appLog(id, package: value) {
+                showLog(stream, title: value)
+                return
+            }
+            let succeeded = kind == "log" ? false : await manager.developer(id, kind: kind, value: value)
+            if !succeeded {
+                notifier.notify(title: "Developer command failed", body: kind == "clean" ? "Allow demo mode in Developer options first." : "Check the Device and app.")
+            }
+        }
+    }
 
     /// Opens an app (nil: a Desktop) in an App Window and brings it forward once scrcpy has a window.
     private func openApp(_ id: DeviceID, package: String?, name: String?) {

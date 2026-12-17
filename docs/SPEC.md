@@ -209,7 +209,7 @@ After the Pinned Port probe, try adb mdns services entries for the same IP and c
 
 ### Notification filters
 
-Mute a comma-separated list of packages per Device before scheduling any read. Older configs decode to an empty list. Batch events for two seconds without blocking logcat. mute <id> <packages> replaces the list.
+Pick multiple apps in the searchable All Apps list, with existing mutes checked. Mute on Mac also mutes the sending app from a banner. Filter muted packages per Device before scheduling any read. Older configs decode to an empty list. After quiet, gather events for 400 ms. Batch further events until two seconds after the previous lookup on that Device without blocking logcat. mute <id> <packages> replaces the list.
 
 ### Lock and sleep
 
@@ -225,7 +225,7 @@ Choose Listen for duplicate playback, Move Sound to Mac for output capture or Ph
 
 ### Camera
 
-Use --mode front, back, torch, zoom or cameraRecord. Torch and 2× zoom start on the back camera. MOD+T and MOD+Shift+T control the torch, MOD+Up and MOD+Down zoom. Record Camera saves silent back camera video in the recordings folder.
+Use --mode front, back, torch, zoom or cameraRecord. Zoom stores 1× (default), 2× or 5× per Device for the next camera start, including recording and webcam. camera-zoom <id> 1|2|5 sets it. The camera may clamp the requested ratio to its supported range. Torch and the legacy --mode zoom shortcut (fixed 2×) start on the back camera. MOD+T and MOD+Shift+T control the torch, MOD+Up and MOD+Down zoom. Record Camera saves silent back camera video in the recordings folder.
 
 ### Use as Webcam
 
@@ -241,7 +241,7 @@ Send media, volume and sleep key events. Do Not Disturb uses Android notificatio
 
 ### Send to Device
 
-send <id> link|text|file <value> opens a web URL, types printable ASCII via Android input, or pushes a file to Download. The menu reads the clipboard only on demand.
+send <id> link|text|file <value> opens a web URL, types printable ASCII via Android input or sends UTF-8 through stdin to the helper and pastes it (replacing the Device clipboard), or pushes a file to Download. The menu reads the clipboard only on demand.
 
 ### Grab from Device
 
@@ -253,7 +253,7 @@ Sample visible App Window bounds every second only while open. Store per Device 
 
 ### Developer tools
 
-developer <id> link <URI>, dark, clean, restore, log <package>, clear <package> --confirm or uninstall <package> --confirm. Use Android demo mode for a fixed clock and full battery, restoring the prior permission by refusing to enable demo mode unless allowed. Stream only the selected running process, with bounded in-memory history. Confirm destructive operations.
+developer <id> link <URI>, dark, clean, restore, log <package>, clear <package> --confirm or uninstall <package> --confirm. Use Android demo mode for a fixed clock and full battery, restoring the prior permission by refusing to enable demo mode unless allowed. Stream only the selected running process, with bounded in-memory history. Pick Log, Clear and Uninstall targets from All Apps. Confirm destructive operations by app and Device name.
 
 ### Background recording
 

@@ -221,3 +221,12 @@ extension AppWindow {
         return ["--window-x=\(frame[0])", "--window-y=\(frame[1])", "--window-width=\(frame[2])", "--window-height=\(frame[3])"]
     }
 }
+
+public struct MutedApps {
+    public private(set) var packages: Set<String>
+    public init(_ names: [String]) { packages = Set(names) }
+
+    public mutating func toggle(_ package: String) {
+        if packages.remove(package) == nil { packages.insert(package) }
+    }
+}
