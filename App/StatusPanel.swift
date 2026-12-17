@@ -2,200 +2,99 @@ import AppKit
 import DroidbarCore
 import SwiftUI
 
-/// A borderless window that can take the keyboard, so Escape and ⌘ shortcuts reach it.
-private final class PanelWindow: NSPanel {
-    override var canBecomeKey: Bool { true }
-}
-
 /// The status item's panel: the menu's entries drawn the way the system's own menu-bar panels
 /// are (Wi-Fi, Sound), with a page per Device instead of nested submenus.
 ///
+/// It is an ordinary `NSMenu` holding one item whose view is the page. The system therefore owns
+/// everything a menu does: the glass and its edges, where it opens, the status item's highlight,
+/// closing on a second click, a click elsewhere or Escape. This draws only the page.
+///
 /// It renders the same `MenuEntry` values `MenuBuilder` makes, so what the panel offers is decided
-/// and tested in the core; this decides only how it looks and moves.
-final class StatusPanel {
+/// and tested in the core.
+final class StatusPanel: NSObject, NSMenuDelegate {
     var onOpen: (() -> Void)?
     var onAction: ((MenuAction) -> Void)?
 
-    private let model = PanelModel()
-    private var window: PanelWindow?
-    private weak var button: NSStatusBarButton?
-    private var monitors: [Any] = []
-    private var spaceObserver: NSObjectProtocol?
+    /// Set as the status item's menu.
+    let menu = NSMenu()
 
-    var isOpen: Bool { window?.isVisible == true }
+    private let model = PanelModel()
+    private var hosting: NSView?
+    /// The row chosen, run once the menu has closed so its dialogs never open under it.
+    private var pending: MenuAction?
+
+    override init() {
+        super.init()
+        menu.delegate = self
+        menu.autoenablesItems = false
+
+        // Room for the menu bar above and a margin below; taller content scrolls.
+        let available = NSScreen.main?.visibleFrame.height ?? 800
+        let root = PanelRootView(model: model, maxRowsHeight: max(240, available - 90)) { [weak self] item in
+            self?.perform(item)
+        }
+        // Measured before it is stretched: the item's view follows the page's own size.
+        .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
+            // Before the rows are measured there is only the header: not a size worth showing.
+            guard size.height > 60 else { return }
+            // On the next turn of the run loop, not inside the layout pass that reported it.
+            RunLoop.main.perform(inModes: [.common]) {
+                MainActor.assumeIsolated { self?.hosting?.setFrameSize(size) }
+            }
+        }
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
+        let hosting = NSHostingView(rootView: root)
+        hosting.sizingOptions = []
+        hosting.frame = NSRect(x: 0, y: 0, width: PanelMetrics.width, height: 300)
+        self.hosting = hosting
+        let page = NSMenuItem()
+        page.view = hosting
+        menu.addItem(page)
+    }
 
     func apply(_ entries: [MenuEntry]) {
         guard entries != model.entries else { return }
         model.entries = entries
         model.clampPath()
+        // Hidden items carry the first page's keyboard shortcuts while the menu is open.
+        while menu.items.count > 1 { menu.removeItem(at: 1) }
+        for case let .item(item) in entries where !item.keyEquivalent.isEmpty && item.enabled && item.action != nil {
+            let shortcut = NSMenuItem(title: item.title, action: #selector(runShortcut(_:)), keyEquivalent: item.keyEquivalent)
+            shortcut.target = self
+            shortcut.representedObject = item.title
+            shortcut.isHidden = true
+            shortcut.allowsKeyEquivalentWhenHidden = true
+            menu.addItem(shortcut)
+        }
     }
 
-    func toggle(from button: NSStatusBarButton) {
-        if isOpen { close() } else { open(from: button) }
-    }
-
-    // MARK: Opening and closing
-
-    private func open(from button: NSStatusBarButton) {
-        self.button = button
+    func menuWillOpen(_ menu: NSMenu) {
         onOpen?()
         model.path = []
-        let window = window ?? makeWindow(on: button.window?.screen)
-        self.window = window
-        place(window, size: window.frame.size)
-        button.highlight(true)
-        window.makeKeyAndOrderFront(nil)
-        watchForDismissal()
     }
 
-    func close() {
-        guard isOpen else { return }
-        window?.orderOut(nil)
-        button?.highlight(false)
-        for monitor in monitors { NSEvent.removeMonitor(monitor) }
-        monitors = []
-        if let spaceObserver { NSWorkspace.shared.notificationCenter.removeObserver(spaceObserver) }
-        spaceObserver = nil
+    func menuDidClose(_ menu: NSMenu) {
+        guard let action = pending else { return }
+        pending = nil
+        DispatchQueue.main.async { [weak self] in self?.onAction?(action) }
     }
 
-    private func makeWindow(on screen: NSScreen?) -> PanelWindow {
-        let window = PanelWindow(contentRect: NSRect(x: 0, y: 0, width: PanelMetrics.width, height: 200),
-                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
-        window.isFloatingPanel = true
-        window.level = .popUpMenu
-        window.backgroundColor = .clear
-        window.isOpaque = false
-        window.hasShadow = true
-        window.hidesOnDeactivate = false
-        window.isReleasedWhenClosed = false
-        window.collectionBehavior = [.canJoinAllSpaces, .fullScreenAuxiliary, .transient]
-        window.animationBehavior = .utilityWindow
-
-        // Room for the menu bar above and a margin below; taller content scrolls.
-        let available = (screen ?? NSScreen.main)?.visibleFrame.height ?? 800
-        let root = PanelRootView(model: model, maxRowsHeight: max(240, available - 90)) { [weak self] item in
-            self?.perform(item)
+    @objc private func runShortcut(_ sender: NSMenuItem) {
+        guard let title = sender.representedObject as? String else { return }
+        for case let .item(item) in model.entries where item.title == title && item.enabled {
+            if let action = item.action { onAction?(action) }
+            return
         }
-        // Measured before it is stretched: the window follows the page's own size.
-        .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
-            // Before the rows are measured there is only the header: not a size worth showing.
-            guard size.height > 60 else { return }
-            // On the next turn of the run loop: resizing the window from inside the layout pass
-            // that reported the size makes AppKit resize the content view twice.
-            DispatchQueue.main.async {
-                guard let self, let window = self.window else { return }
-                self.place(window, size: size)
-            }
-        }
-        // Pinned to the top, so the page never sits off-centre while the window catches up.
-        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
-        let hosting = NSHostingView(rootView: root)
-        hosting.sizingOptions = []
-        window.contentView = Self.backdrop(around: hosting)
-        return window
-    }
-
-    /// The system's glass where there is one (macOS 26 and later), the menu material before. The
-    /// page always fills it: both are pinned edge to edge, whatever size the window takes.
-    private static func backdrop(around content: NSView) -> NSView {
-        let container = NSView()
-        let backdrop: NSView
-        if #available(macOS 26.0, *) {
-            let glass = NSGlassEffectView()
-            glass.cornerRadius = PanelMetrics.cornerRadius
-            backdrop = glass
-        } else {
-            let effect = NSVisualEffectView()
-            effect.material = .menu
-            effect.blendingMode = .behindWindow
-            effect.state = .active
-            effect.wantsLayer = true
-            effect.layer?.cornerRadius = PanelMetrics.cornerRadius
-            effect.layer?.cornerCurve = .continuous
-            effect.layer?.masksToBounds = true
-            backdrop = effect
-        }
-        // Frames and autoresizing, not constraints: constraints let the page's own size push the
-        // content view taller than the window, which left the page off-centre and cut off.
-        for view in [backdrop, content] {
-            view.frame = container.bounds
-            view.autoresizingMask = [.width, .height]
-            container.addSubview(view)
-        }
-        return container
-    }
-
-    /// Under the status item, its top edge fixed while the height follows the page, kept on screen.
-    private func place(_ window: NSWindow, size: CGSize) {
-        guard size.width > 0, size.height > 0, let buttonWindow = button?.window else { return }
-        let anchor = buttonWindow.frame
-        let screen = (buttonWindow.screen ?? NSScreen.main)?.visibleFrame ?? anchor
-        var x = anchor.midX - size.width / 2
-        x = min(max(x, screen.minX + 8), screen.maxX - size.width - 8)
-        let top = anchor.minY - 6
-        let frame = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
-        if window.frame != frame { window.setFrame(frame, display: true) }
-        // The content view always matches the window, whatever AppKit made of it meanwhile.
-        if let content = window.contentView, content.frame.size != window.frame.size {
-            content.frame = NSRect(origin: .zero, size: window.frame.size)
-        }
-    }
-
-    /// Closes on a click anywhere else, on Escape at the root, and when the Space changes.
-    private func watchForDismissal() {
-        guard monitors.isEmpty else { return }
-        let clicks: NSEvent.EventTypeMask = [.leftMouseDown, .rightMouseDown, .otherMouseDown]
-        if let outside = NSEvent.addGlobalMonitorForEvents(matching: clicks, handler: { [weak self] _ in self?.close() }) {
-            monitors.append(outside)
-        }
-        if let inside = NSEvent.addLocalMonitorForEvents(matching: clicks, handler: { [weak self] event in
-            guard let self else { return event }
-            // The status item's own click toggles; a click in another Droidbar window dismisses.
-            if event.window !== window, event.window !== button?.window { close() }
-            return event
-        }) {
-            monitors.append(inside)
-        }
-        if let keys = NSEvent.addLocalMonitorForEvents(matching: .keyDown, handler: { [weak self] event in
-            guard let self, event.window === window else { return event }
-            return handle(key: event) ? nil : event
-        }) {
-            monitors.append(keys)
-        }
-        spaceObserver = NSWorkspace.shared.notificationCenter.addObserver(
-            forName: NSWorkspace.activeSpaceDidChangeNotification, object: nil, queue: .main
-        ) { [weak self] _ in
-            MainActor.assumeIsolated { self?.close() }
-        }
-    }
-
-    /// Escape and ← go back a page (Escape closes at the root); ⌘ with a root row's key runs it.
-    private func handle(key event: NSEvent) -> Bool {
-        let escape: UInt16 = 53, left: UInt16 = 123
-        if event.keyCode == escape || event.keyCode == left {
-            if model.path.isEmpty {
-                guard event.keyCode == escape else { return false }
-                close()
-            } else {
-                withAnimation(.snappy(duration: 0.2)) { model.back() }
-            }
-            return true
-        }
-        guard event.modifierFlags.contains(.command), let typed = event.charactersIgnoringModifiers?.lowercased() else {
-            return false
-        }
-        for case let .item(item) in model.entries where !item.keyEquivalent.isEmpty && item.keyEquivalent == typed && item.enabled {
-            perform(item)
-            return true
-        }
-        return false
     }
 
     private func perform(_ item: MenuItemModel) {
         guard item.enabled, let action = item.action else { return }
-        // Dialogs and windows the action opens must not appear under the panel.
-        if !action.keepsPanelOpen { close() }
-        onAction?(action)
+        if action.keepsPanelOpen {
+            onAction?(action)
+        } else {
+            pending = action
+            menu.cancelTracking()
+        }
     }
 }
 
@@ -208,12 +107,12 @@ extension StatusPanel {
         model.clampPath()
     }
 
-    /// The open panel's window as it is laid out now, as a PNG, with its frame. The glass does
-    /// not draw this way; the page does.
-    func debugPNG() -> (Data, NSRect)? {
-        guard let window, let view = window.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+    /// The open panel's page as it is laid out now, as a PNG, with its own frame and the frame of
+    /// the menu's window around it. The glass does not draw this way; the page does.
+    func debugPNG() -> (Data, NSRect, NSRect)? {
+        guard let view = hosting, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
         view.cacheDisplay(in: view.bounds, to: bitmap)
-        return bitmap.representation(using: .png, properties: [:]).map { ($0, window.frame) }
+        return bitmap.representation(using: .png, properties: [:]).map { ($0, view.frame, view.window?.frame ?? .zero) }
     }
 }
 

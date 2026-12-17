@@ -38,15 +38,29 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         // through pages, saving the live window's drawing after each (`--open-panel <folder>`).
         if let index = CommandLine.arguments.firstIndex(of: "--open-panel") {
             let folder = CommandLine.arguments.dropFirst(index + 1).first
+            // Opening blocks until the menu closes, so the walk runs as its own task.
             Task {
                 try? await Task.sleep(for: .seconds(3))
                 controller?.openMenu()
-                guard let folder else { return }
-                for (step, path) in [[], [1], [], [1, 2], []].enumerated() {
-                    controller?.debugPanel(path: path)
-                    try? await Task.sleep(for: .seconds(1))
-                    controller?.debugSavePanel(to: "\(folder)/live-\(step).png")
+            }
+            // A timer in the common modes: it must keep firing while the menu tracks the mouse.
+            let paths = [[], [1], [], [1, 2], []]
+            var step = -1
+            let timer = Timer(timeInterval: 1, repeats: true) { _ in
+                MainActor.assumeIsolated {
+                    guard let folder, let controller = self.controller else { return }
+                    if step >= 0 { controller.debugSavePanel(to: "\(folder)/live-\(step).png") }
+                    step += 1
+                    if step < paths.count { controller.debugPanel(path: paths[step]) }
                 }
+            }
+            timer.fireDate = Date().addingTimeInterval(4)
+            RunLoop.main.add(timer, forMode: .common)
+        }
+        if CommandLine.arguments.contains("--open-settings") {
+            Task {
+                try? await Task.sleep(for: .seconds(2))
+                controller?.debugSettings()
             }
         }
     }

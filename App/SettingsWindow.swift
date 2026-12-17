@@ -162,19 +162,27 @@ final class SettingsWindowController {
         if !NSWorkspace.shared.open(url) { NSWorkspace.shared.activateFileViewerSelecting([url]) }
     }
 
+    /// The smallest the window may be: the sidebar and a page side by side without clipping.
+    static let minimumSize = NSSize(width: 760, height: 520)
+
+    func debugFrames() -> String {
+        guard let window, let view = window.contentView else { return "no window" }
+        return "window \(window.frame) content \(view.frame) min \(window.contentMinSize)"
+    }
+
     private func makeWindow() -> NSWindow {
         let hosting = NSHostingController(rootView: SettingsView(model: model, controller: self))
-        hosting.sizingOptions = []
         let window = NSWindow(contentViewController: hosting)
         window.title = "Droidbar Settings"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
         window.toolbarStyle = .unified
-        window.titlebarSeparatorStyle = .automatic
-        window.setContentSize(NSSize(width: 780, height: 560))
+        window.contentMinSize = Self.minimumSize
+        window.setContentSize(NSSize(width: 800, height: 580))
         // Kept by this controller and reused; AppKit must not release it on close.
         window.isReleasedWhenClosed = false
-        window.setFrameAutosaveName("DroidbarSettings")
-        if !window.setFrameUsingName("DroidbarSettings") { window.center() }
+        // A new name: frames saved by the earlier, narrower window would cut this one off.
+        window.setFrameAutosaveName("DroidbarSettingsWindow")
+        if !window.setFrameUsingName("DroidbarSettingsWindow") { window.center() }
         self.window = window
         return window
     }
@@ -298,7 +306,7 @@ struct SettingsView: View {
             .navigationTitle(model.page == .profiles && model.editingProfile ? model.profileName : model.page.title)
         }
         .toolbar(removing: .sidebarToggle)
-        .frame(minWidth: 740, minHeight: 500)
+        .frame(minWidth: SettingsWindowController.minimumSize.width, minHeight: SettingsWindowController.minimumSize.height)
     }
 
     /// A problem with the config file, or why the last edit was refused, above the page.

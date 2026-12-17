@@ -7,7 +7,6 @@ import os
 final class StatusController {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = StatusPanel()
-    private var statusClick: MenuClosure?
     private let manager: DeviceManager
     private var registeredApps = Set<String>()
     private var frameTask: Task<Void, Never>?
@@ -55,14 +54,7 @@ final class StatusController {
         Logger.app.info("status item ready: button \(self.statusItem.button != nil), visible \(self.statusItem.isVisible), image \(self.statusItem.button?.image != nil)")
         menu.onOpen = { [weak self] in self?.menuWillOpen() }
         menu.onAction = { [weak self] action in self?.perform(action) }
-        // A click (or the "open menu" hotkey's performClick) shows the panel in place of a menu.
-        statusClick = MenuClosure { [weak self] in
-            guard let self, let button = statusItem.button else { return }
-            menu.toggle(from: button)
-        }
-        statusItem.button?.target = statusClick
-        statusItem.button?.action = #selector(MenuClosure.run)
-        statusItem.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
+        statusItem.menu = menu.menu
 
         let (stream, continuation) = AsyncStream.makeStream(of: Snapshot.self, bufferingPolicy: .bufferingNewest(1))
         Task { [weak self] in
@@ -142,16 +134,24 @@ final class StatusController {
 
     /// Opens the status item's menu, as if it had been clicked (the "open menu" hotkey).
     func openMenu() {
-        statusItem.button?.performClick(nil)
+        // From the run loop itself, never from inside a main-queue block or a task: the click
+        // returns only when the menu closes, and would hold up everything queued behind it.
+        RunLoop.main.perform(inModes: [.common]) { [weak self] in
+            MainActor.assumeIsolated { self?.statusItem.button?.performClick(nil) }
+        }
     }
 
     func debugPanel(path: [Int]) { menu.debugOpen(path: path) }
 
     func debugSavePanel(to file: String) {
-        guard let (png, frame) = menu.debugPNG() else { return }
+        guard let (png, page, window) = menu.debugPNG() else { return }
         try? png.write(to: URL(fileURLWithPath: file))
-        Logger.app.info("panel frame \(frame.debugDescription, privacy: .public)")
-        NSLog("panel %@ %@", file, "\(frame)")
+        NSLog("panel %@ page %@ window %@", file, "\(page)", "\(window)")
+    }
+
+    func debugSettings() {
+        settingsWindow.show(tools: [])
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [settingsWindow] in NSLog("settings %@", settingsWindow.debugFrames()) }
     }
 
     /// The "mirror most recently used Device" hotkey: mirror it, or bring its window forward.
