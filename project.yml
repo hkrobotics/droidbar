@@ -39,6 +39,7 @@ targets:
         LSUIElement: true
         LSMinimumSystemVersion: "14.0"
         NSHumanReadableCopyright: ""
+        NSLocalNetworkUsageDescription: Droidbar connects to Android devices on your local network.
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.hkumar.droidbar

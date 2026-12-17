@@ -320,8 +320,14 @@ public actor DeviceManager {
         case .unauthorized:
             notPaired.insert(id)
             await refresh()
-        default:
-            if userInitiated { message = "Could not connect to \(device.displayName)" }
+        case .unreachable:
+            if userInitiated {
+                message = "\(ip) did not answer. If it is on this network, allow Droidbar in System Settings › Privacy & Security › Local Network"
+            }
+        case .refused:
+            if userInitiated { message = "No debugging port is open on \(ip). Turn on Wireless debugging" }
+        case .failed(let reason):
+            if userInitiated { message = "Could not connect to \(device.displayName): \(reason)" }
         }
         publish()
     }
@@ -345,10 +351,22 @@ public actor DeviceManager {
         guard scanAllowed else { return .refused }
         let ports = await env.scanner.openPorts(host: ip, ports: PortScanner.wirelessDebuggingPorts)
         var sawTrustRefusal = false
+        var restartedServer = false
         for port in ports where port != pinnedPortNumber {
-            switch await adbConnect(adb, ip: ip, port: port) {
+            var outcome = await adbConnect(adb, ip: ip, port: port)
+            // We just reached this port ourselves, so "no route" from adb means its server cannot
+            // use the local network (macOS grants that per launching app). A server started by
+            // Droidbar inherits Droidbar's access, so restart it once and retry.
+            if outcome == .unreachable, !restartedServer {
+                restartedServer = true
+                _ = await env.runner.run(adb, ["kill-server"], timeout: .seconds(5))
+                _ = await env.runner.run(adb, ["start-server"], timeout: .seconds(10))
+                outcome = await adbConnect(adb, ip: ip, port: port)
+            }
+            switch outcome {
             case .connected: return .connected
             case .unauthorized: sawTrustRefusal = true
+            case .unreachable: return .failed("adb cannot reach the local network")
             default: continue
             }
         }
