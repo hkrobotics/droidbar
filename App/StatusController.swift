@@ -224,6 +224,7 @@ final class StatusController {
             guard let device = snapshot.devices.first(where: { $0.id == id }) else { return }
             allAppsWindow.show(device)
         case let .focusAppWindow(pid): bringToFront(pid: pid)
+        case let .media(id, mode): Task { await manager.startMedia(id, mode: mode) }
         case let .everyday30(id): Task { await manager.toggleEveryday30(id) }
         case let .mute(id):
             let initial = snapshot.devices.first { $0.id == id }?.mutedPackages.joined(separator: ", ") ?? ""

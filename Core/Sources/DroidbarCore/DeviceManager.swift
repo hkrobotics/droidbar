@@ -1012,3 +1012,16 @@ extension DeviceManager {
         publish()
     }
 }
+
+extension DeviceManager {
+    @discardableResult
+    public func startMedia(_ id: DeviceID, mode: MediaMode) -> Bool {
+        let target = AndroidTarget.device(id)
+        guard let serial = adbSerial(for: target), sessions[target] == nil else { return false }
+        let started = launch(target, adbSerial: serial, name: displayName(of: target),
+                             profile: Profile(name: mode.title, options: mode.options),
+                             overrides: MirrorOverrides(), recording: false, restartAttempt: restartPolicy.maxAttempts)
+        publish()
+        return started
+    }
+}

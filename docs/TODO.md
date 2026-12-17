@@ -19,7 +19,6 @@ Ideas agreed as worth building, not yet designed. When one is taken up, its desi
 
 Listen and Camera exist only as Profiles under "Mirror With". These put them one click away.
 
-- [ ] **A "Sound" submenu per Device.** Listen (the sound plays on both), Move Sound to Mac (`--audio-source=output`: the Device goes silent) and Phone Microphone (`--audio-source=mic`), each with no video and no window.
 - [ ] **A "Camera" submenu per Device.** Front or back, torch, zoom, and "Record Camera" to the recordings folder.
 - [ ] **"Use as Webcam" helper.** Opens the Camera window sized for OBS and explains the OBS Virtual Camera step. scrcpy cannot be a webcam on macOS by itself.
 

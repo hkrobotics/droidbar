@@ -165,3 +165,19 @@ public enum MirrorWindow {
         return pixels > 0 ? Int(Double(pixels) * 0.8) : nil
     }
 }
+
+public enum MediaMode: String, Sendable, CaseIterable {
+    case listen, output, mic
+
+    public var title: String {
+        switch self {
+        case .listen: "Listen"
+        case .output: "Move Sound to Mac"
+        case .mic: "Phone Microphone"
+        }
+    }
+
+    public var options: [String] {
+        ["--no-video", "--no-window"] + (self == .listen ? ["--audio-source=playback", "--audio-dup"] : ["--audio-source=" + rawValue])
+    }
+}

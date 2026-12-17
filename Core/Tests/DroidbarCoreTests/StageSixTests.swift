@@ -36,3 +36,9 @@ import Testing
     let device = try JSONDecoder().decode(DeviceConfig.self, from: Data(#"{"serial":"fixture"}"#.utf8))
     #expect(!device.everyday30)
 }
+
+@Test func soundModes() {
+    #expect(MediaMode.listen.options.contains("--audio-dup"))
+    #expect(MediaMode.output.options.contains("--audio-source=output"))
+    #expect(MediaMode.mic.options.contains("--no-window"))
+}

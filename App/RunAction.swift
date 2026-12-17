@@ -103,7 +103,10 @@ enum RunAction {
             guard rest.count >= 4, let android = androidTarget(rest[1], rest[2]), let seconds = Double(rest[3]) else { return fail(usage) }
             let profile = option("--profile")
             switch android {
-            case let .device(id): await manager.mirror(id, profile: profile)
+            case let .device(id):
+                if let value = option("--mode") {
+                    guard let mode = MediaMode(rawValue: value), await manager.startMedia(id, mode: mode) else { return fail("Cannot start media") }
+                } else { await manager.mirror(id, profile: profile) }
             case let .emulator(avd): await manager.mirrorEmulator(avd, profile: profile)
             }
             Task {

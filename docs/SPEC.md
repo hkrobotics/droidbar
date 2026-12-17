@@ -217,3 +217,7 @@ Keep independent sleep and screen lock flags. Stop streams while either is activ
 ### Everyday frame rate
 
 A per-Device switch replaces the Everyday frame cap on the next start. Missing values migrate to off during decoding. everyday-30 <id> toggles it.
+
+### Sound
+
+Choose Listen for duplicate playback, Move Sound to Mac for output capture or Phone Microphone. Each occupies the Mirroring slot without a window. mirror device <id> <seconds> --mode listen|output|mic uses the same path.

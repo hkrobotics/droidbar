@@ -53,6 +53,7 @@ public enum MenuAction: Hashable, Sendable {
     case showAllApps(DeviceID)
     /// Brings an open App Window to the front.
     case focusAppWindow(pid: Int32)
+    case media(DeviceID, MediaMode)
     case everyday30(DeviceID)
     case mute(DeviceID)
     case toggleNotifications(DeviceID)
@@ -286,6 +287,10 @@ public enum MenuBuilder {
             rows.append(.item(MenuItemModel("Mirror With", icon: MenuIcon("rectangle.stack"),
                                             enabled: scrcpy && adb && !mirroring, children: profileRows)))
             rows.append(openAppItem(device, snapshot: snapshot))
+            let sound: [MenuEntry] = [MediaMode.listen, .output, .mic].map { mode in
+                .item(MenuItemModel(mode.title, icon: MenuIcon(mode == .mic ? "mic" : "speaker.wave.2"), action: .media(id, mode)))
+            }
+            rows.append(.item(MenuItemModel("Sound", icon: MenuIcon("speaker.wave.2"), enabled: connected && scrcpy && adb && !mirroring, children: sound)))
             rows.append(recordItem(.device(id), recording: device.isRecording, stopping: device.isStopping,
                                    canStart: scrcpy && adb && !mirroring && device.status != .connecting))
         }
