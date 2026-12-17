@@ -13,7 +13,7 @@ public actor DeviceManager {
         public var logDirectory: URL?
         /// False for `--dump-state`: look, but never connect, disconnect or change settings.
         public var allowsChanges: Bool
-        /// The starting height of a Mirroring window, in points.
+        /// The starting height of a Mirroring window, in pixels.
         public var mirrorWindowHeight: @Sendable () -> Int? = { MirrorWindow.defaultHeight() }
 
         public init(runner: any CommandRunning = ProcessRunner(), scanner: PortScanner = PortScanner(),

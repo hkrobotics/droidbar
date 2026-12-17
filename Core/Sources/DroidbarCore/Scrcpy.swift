@@ -10,7 +10,7 @@ public enum ScrcpyArguments {
         public var recordingsFolder: String
         public var date: Date
         public var homeDirectory: String
-        /// The window's starting height in points. Nil leaves it to scrcpy, which opens the
+        /// The window's starting height in pixels. Nil leaves it to scrcpy, which opens the
         /// window at the video's pixel size: small on a Retina display.
         public var windowHeight: Int?
 
@@ -136,10 +136,14 @@ public enum ScrcpyProcessParser {
 
 /// The size a Mirroring window opens at.
 public enum MirrorWindow {
-    /// Most of the main display's height, in points, so a phone fills the screen top to bottom
-    /// with room left for the menu bar and Dock.
+    /// Most of the main display's height, so a phone fills the screen top to bottom with room
+    /// left for the menu bar and Dock.
+    ///
+    /// The value is in pixels, not points: measured with scrcpy 5.1 on a Retina display,
+    /// `--window-height=1771` opens a window 885 points tall.
     public static func defaultHeight() -> Int? {
-        let height = CGDisplayBounds(CGMainDisplayID()).height
-        return height > 0 ? Int(height * 0.8) : nil
+        let display = CGMainDisplayID()
+        let pixels = CGDisplayCopyDisplayMode(display)?.pixelHeight ?? Int(CGDisplayBounds(display).height)
+        return pixels > 0 ? Int(Double(pixels) * 0.8) : nil
     }
 }
