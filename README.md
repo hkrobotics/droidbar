@@ -6,16 +6,25 @@ A macOS menu-bar app for connecting to and mirroring Android devices over Wi-Fi 
 - Mirrors with [scrcpy](https://github.com/Genymobile/scrcpy), using named Profiles and per-device options.
 - Pairing by code, optional fixed port 5555, port reverses, custom commands, screenshots, recording and APK install.
 
-## Requirements
-
-macOS 14 or later, Xcode, and these tools installed separately:
+## Install
 
 ```sh
-brew install scrcpy xcodegen
-brew install --cask android-platform-tools   # or the Android SDK's platform-tools
+brew install --cask hkrobotics/tap/droidbar
 ```
 
-## Build
+This also installs scrcpy. Droidbar needs `adb` as well; if you don't have the Android SDK, install it with:
+
+```sh
+brew install --cask android-platform-tools
+```
+
+Requires macOS 14 or later. The app is signed and notarized. To update, run `brew upgrade --cask droidbar`.
+
+Settings live in `~/.config/droidbar/config.json`.
+
+## Build from source
+
+Needs Xcode and [XcodeGen](https://github.com/yonaskolb/XcodeGen) (`brew install xcodegen`).
 
 ```sh
 xcodegen generate
@@ -23,6 +32,4 @@ xcodebuild -project Droidbar.xcodeproj -scheme Droidbar -configuration Release -
 open build/Build/Products/Release/Droidbar.app
 ```
 
-Logic tests: `cd Core && swift test`.
-
-Settings live in `~/.config/droidbar/config.json`. The design is in [docs/SPEC.md](docs/SPEC.md) and the vocabulary in [GLOSSARY.md](GLOSSARY.md).
+Logic tests: `cd Core && swift test`. The design is in [docs/SPEC.md](docs/SPEC.md) and the vocabulary in [GLOSSARY.md](GLOSSARY.md).
