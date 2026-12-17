@@ -123,3 +123,17 @@ import Testing
     let check = "test \"$(wc -c)\" -eq \(bytes.count)"
     #expect(await ProcessRunner().sendPrivateInput(bytes, to: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", check]))
 }
+
+@Test func cameraZoomSettings() throws {
+    var device = try JSONDecoder().decode(DeviceConfig.self, from: Data(#"{"serial":"fixture"}"#.utf8))
+    #expect(device.cameraZoom == .normal)
+    #expect(MediaMode.back.options(zoom: device.cameraZoom) == MediaMode.back.options)
+    device.cameraZoom = .five
+    let encoded = try JSONEncoder().encode(device)
+    #expect(try JSONDecoder().decode(DeviceConfig.self, from: encoded).cameraZoom == .five)
+    for mode in [MediaMode.front, .back, .torch, .cameraRecord, .webcam] {
+        #expect(mode.options(zoom: .five).contains("--camera-zoom=5"))
+        #expect(mode.options(zoom: .double).contains("--camera-zoom=2"))
+    }
+    #expect(MediaMode.listen.options(zoom: .five) == MediaMode.listen.options)
+}

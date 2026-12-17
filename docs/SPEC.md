@@ -225,7 +225,7 @@ Choose Listen for duplicate playback, Move Sound to Mac for output capture or Ph
 
 ### Camera
 
-Use --mode front, back, torch, zoom or cameraRecord. Torch and 2× zoom start on the back camera. MOD+T and MOD+Shift+T control the torch, MOD+Up and MOD+Down zoom. Record Camera saves silent back camera video in the recordings folder.
+Use --mode front, back, torch, zoom or cameraRecord. Zoom stores 1× (default), 2× or 5× per Device for the next camera start, including recording and webcam. camera-zoom <id> 1|2|5 sets it. The camera may clamp the requested ratio to its supported range. Torch and the legacy --mode zoom shortcut (fixed 2×) start on the back camera. MOD+T and MOD+Shift+T control the torch, MOD+Up and MOD+Down zoom. Record Camera saves silent back camera video in the recordings folder.
 
 ### Use as Webcam
 

@@ -166,6 +166,10 @@ public enum MirrorWindow {
     }
 }
 
+public enum CameraZoom: Int, Codable, CaseIterable, Sendable {
+    case normal = 1, double = 2, five = 5
+}
+
 public enum MediaMode: String, Sendable, CaseIterable {
     case listen, output, mic, front, back, torch, zoom, cameraRecord, webcam
 
@@ -183,14 +187,18 @@ public enum MediaMode: String, Sendable, CaseIterable {
         }
     }
 
-    public var options: [String] {
+    public var options: [String] { options(zoom: .normal) }
+
+    public func options(zoom: CameraZoom) -> [String] {
         if ![Self.listen, .output, .mic].contains(self) {
             var args = ["--video-source=camera", "--no-audio", "--camera-facing=" + (self == .front || self == .webcam ? "front" : "back")]
             if self == .webcam {
                 args += ["--camera-ar=16:9", "--window-width=1280", "--window-height=720", "--window-borderless"]
             }
             if self == .torch { args.append("--camera-torch") }
-            if self == .zoom { args.append("--camera-zoom=2") }
+            // Keep the legacy --mode zoom shortcut at 2×.
+            let initial: CameraZoom = self == .zoom ? .double : zoom
+            if initial != .normal { args.append("--camera-zoom=\(initial.rawValue)") }
             if self == .cameraRecord { args.append("--record={recordings}/{name}-camera-{timestamp}.mp4") }
             return args
         }

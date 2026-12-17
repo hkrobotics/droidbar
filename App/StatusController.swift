@@ -274,6 +274,7 @@ final class StatusController {
             Task {
                 if await !manager.control(id, control) { notifier.notify(title: control.details.0, body: "Device command failed") }
             }
+        case let .cameraZoom(id, zoom): Task { await manager.setCameraZoom(id, zoom: zoom) }
         case let .media(id, mode):
             Task {
                 guard await manager.startMedia(id, mode: mode), mode == .webcam else { return }

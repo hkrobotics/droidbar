@@ -58,6 +58,7 @@ public enum MenuAction: Hashable, Sendable {
     case developer(DeviceID, String)
     case background(DeviceID)
     case control(DeviceID, PhoneControl)
+    case cameraZoom(DeviceID, CameraZoom)
     case media(DeviceID, MediaMode)
     case everyday30(DeviceID)
     case mute(DeviceID)
@@ -315,7 +316,13 @@ public enum MenuBuilder {
             }
             rows.append(.item(MenuItemModel("Phone Controls", icon: MenuIcon("switch.2"), enabled: connected && adb, children: controls)))
             let cameras: [MenuEntry] = [MediaMode.front, .back, .torch, .zoom, .cameraRecord, .webcam].map { mode in
-                .item(MenuItemModel(mode.title, icon: MenuIcon(mode == .cameraRecord ? "record.circle" : "camera"), action: .media(id, mode)))
+                if mode == .zoom {
+                    let levels: [MenuEntry] = CameraZoom.allCases.map { zoom in
+                        .item(MenuItemModel("\(zoom.rawValue)×", action: .cameraZoom(id, zoom), checked: device.cameraZoom == zoom))
+                    }
+                    return .item(MenuItemModel("Zoom", icon: MenuIcon("plus.magnifyingglass"), children: levels))
+                }
+                return .item(MenuItemModel(mode.title, icon: MenuIcon(mode == .cameraRecord ? "record.circle" : "camera"), action: .media(id, mode)))
             }
             rows.append(.item(MenuItemModel("Camera", icon: MenuIcon("camera"), enabled: connected && scrcpy && adb && !mirroring, children: cameras)))
             let sound: [MenuEntry] = [MediaMode.listen, .output, .mic].map { mode in

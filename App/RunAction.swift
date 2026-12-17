@@ -7,6 +7,7 @@ import Foundation
 enum RunAction {
     static let usage = """
     usage: Droidbar --run-action <action> [--config <path>]
+      camera-zoom <id> 1|2|5
       battery <id> | connect <id> | quick-open <query> | everyday-30 <id>
       mute <id> <packages> | notification-pause <id> | audio-handover <id>
       control <id> play|louder|quieter|lock|priority|off
@@ -42,6 +43,9 @@ enum RunAction {
             rest.firstIndex(of: name).flatMap { $0 + 1 < rest.count ? rest[$0 + 1] : nil }
         }
         switch rest[0] {
+        case "camera-zoom":
+            guard rest.count == 3, let value = Int(rest[2]), let zoom = CameraZoom(rawValue: value) else { return fail(usage) }
+            await manager.setCameraZoom(target, zoom: zoom)
         case "battery":
             guard let battery = await manager.snapshot().devices.first(where: { $0.id == target })?.battery else { return fail("Battery unavailable") }
             print(battery.label)

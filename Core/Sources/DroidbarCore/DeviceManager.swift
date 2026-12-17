@@ -949,6 +949,7 @@ public actor DeviceManager {
             row.notifications = device.notifications
             row.battery = batteries[device.id]
             row.mutedPackages = device.mutedPackages
+            row.cameraZoom = device.cameraZoom
             row.everyday30 = device.everyday30
             row.notificationsStreaming = notificationStreams[device.id] != nil
             row.pinnedApps = device.pinnedApps
@@ -1026,12 +1027,16 @@ extension DeviceManager {
 }
 
 extension DeviceManager {
+    public func setCameraZoom(_ id: DeviceID, zoom: CameraZoom) {
+        change(id) { $0.cameraZoom = zoom }
+    }
+
     @discardableResult
     public func startMedia(_ id: DeviceID, mode: MediaMode) -> Bool {
         let target = AndroidTarget.device(id)
         guard let serial = adbSerial(for: target), sessions[target] == nil else { return false }
         let started = launch(target, adbSerial: serial, name: displayName(of: target),
-                             profile: Profile(name: mode.title, options: mode.options),
+                             profile: Profile(name: mode.title, options: mode.options(zoom: configManager.config.device(id)?.cameraZoom ?? .normal)),
                              overrides: MirrorOverrides(), recording: false, restartAttempt: restartPolicy.maxAttempts)
         publish()
         return started
