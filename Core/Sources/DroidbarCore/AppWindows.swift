@@ -208,3 +208,16 @@ public enum OtgMode {
         ["--otg", "--window-title=\(title)", "--serial=\(usbSerial)"]
     }
 }
+
+extension AppWindow {
+    public static func preferenceKey(_ id: DeviceID, _ package: String) -> String { "appWindow|" + id + "|" + package }
+
+    public static func placement(_ id: DeviceID, package: String?) -> [String] {
+        guard let package, let frame = UserDefaults.standard.array(forKey: preferenceKey(id, package)) as? [Int],
+              frame.count == 4, frame[2] > 0, frame[3] > 0 else { return [] }
+        var count: UInt32 = 0
+        CGGetDisplaysWithPoint(CGPoint(x: frame[0] + 10, y: frame[1] + 10), 0, nil, &count)
+        guard count > 0 else { return [] }
+        return ["--window-x=\(frame[0])", "--window-y=\(frame[1])", "--window-width=\(frame[2])", "--window-height=\(frame[3])"]
+    }
+}

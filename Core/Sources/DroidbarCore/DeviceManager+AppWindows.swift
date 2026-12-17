@@ -111,6 +111,7 @@ extension DeviceManager {
         let switches = appWindowSwitches(id)
         let args = AppWindow.arguments(package: package, title: title, adbSerial: serial, size: env.appWindowSize(),
                                        dpi: config.appWindowDPI ?? AppWindow.defaultDPI, switches: switches)
+            + AppWindow.placement(id, package: package)
         do {
             let pid = try spawnScrcpy(scrcpy, adb: adb, arguments: args, logFile: logFile,
                                       icon: package.flatMap { cachedIcon(id, package: $0) })

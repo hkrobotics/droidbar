@@ -1,4 +1,5 @@
 import AppKit
+import KeyboardShortcuts
 import DroidbarCore
 import os
 
@@ -7,6 +8,8 @@ final class StatusController {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = StatusMenu()
     private let manager: DeviceManager
+    private var registeredApps = Set<String>()
+    private var frameTask: Task<Void, Never>?
     private var warned = Set<DeviceID>()
     private var snapshot = Snapshot.empty
     private var observers: SystemObservers?
@@ -87,6 +90,7 @@ final class StatusController {
         var snapshot = snapshot
         snapshot.macNotificationsDenied = notifier.denied
         self.snapshot = snapshot
+        updateAppPreferences(snapshot)
         for device in snapshot.devices {
             guard let battery = device.battery else { continue }
             if !battery.low { warned.remove(device.id) }
@@ -484,5 +488,53 @@ private final class CaretAtEndTextField: NSTextField {
             editor.selectedRange = NSRange(location: stringValue.utf16.count, length: 0)
         }
         return became
+    }
+}
+
+extension StatusController {
+    private func updateAppPreferences(_ snapshot: Snapshot) {
+        var current = Set<String>()
+        for device in snapshot.devices {
+            for app in device.pinnedApps {
+                let key = AppWindow.preferenceKey(device.id, app.package)
+                current.insert(key)
+                if !registeredApps.contains(key) {
+                    KeyboardShortcuts.onKeyUp(for: .init(key)) { [weak self] in
+                        self?.openApp(device.id, package: app.package, name: app.name)
+                    }
+                }
+            }
+        }
+        for key in registeredApps.subtracting(current) { KeyboardShortcuts.removeHandler(for: .init(key)) }
+        registeredApps = current
+        if snapshot.appWindows.isEmpty {
+            frameTask?.cancel()
+            frameTask = nil
+        } else if frameTask == nil {
+            frameTask = Task { [weak self] in
+                while !Task.isCancelled {
+                    self?.saveFrames()
+                    try? await Task.sleep(for: .seconds(1))
+                }
+            }
+        }
+    }
+
+    private func saveFrames() {
+        guard let windows = CGWindowListCopyWindowInfo(.optionOnScreenOnly, kCGNullWindowID) as? [[String: Any]] else { return }
+        for row in snapshot.appWindows {
+            guard let package = row.package,
+                  let window = windows.first(where: { $0[kCGWindowOwnerPID as String] as? Int32 == row.pid && $0[kCGWindowLayer as String] as? Int == 0 }),
+                  let bounds = window[kCGWindowBounds as String] as? [String: CGFloat],
+                  let x = bounds["X"], let y = bounds["Y"], let w = bounds["Width"], let h = bounds["Height"],
+                  let screen = NSScreen.screens.first(where: { screen in
+                      guard let number = screen.deviceDescription[NSDeviceDescriptionKey("NSScreenNumber")] as? UInt32 else { return false }
+                      return CGDisplayBounds(number).contains(CGPoint(x: x + w / 2, y: y + h / 2))
+                  }) else { continue }
+            let content = NSWindow.contentRect(forFrameRect: CGRect(x: x, y: y, width: w, height: h), styleMask: [.titled, .resizable])
+            let frame = [Int(x), Int(y), Int(content.width * screen.backingScaleFactor), Int(content.height * screen.backingScaleFactor)]
+            let key = AppWindow.preferenceKey(row.deviceID, package)
+            if UserDefaults.standard.array(forKey: key) as? [Int] != frame { UserDefaults.standard.set(frame, forKey: key) }
+        }
     }
 }

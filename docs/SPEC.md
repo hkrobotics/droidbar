@@ -245,3 +245,7 @@ send <id> link|text|file <value> opens a web URL, types printable ASCII via Andr
 ### Grab from Device
 
 Copy the newest camera image or screenshot from standard Android folders to the Mac clipboard. grab <id> photo|screenshot <path> saves the original bytes without overwriting.
+
+### Remembered windows
+
+Sample visible App Window bounds every second only while open. Store per Device and package in Mac preferences, converting dimensions to backing pixels. Ignore off-screen origins. All Apps offers a shortcut recorder beside pinned apps. open-app restores the saved geometry.

@@ -1,4 +1,5 @@
 import AppKit
+import KeyboardShortcuts
 import DroidbarCore
 import SwiftUI
 
@@ -98,7 +99,7 @@ struct AllAppsView: View {
             }
         } else {
             List(model.filtered) { app in
-                AppRow(app: app, icon: icon(app), pinned: model.pinned.contains(app.package), onOpen: { onOpen(app) }, onPin: { onPin(app) })
+                AppRow(deviceID: model.deviceID, app: app, icon: icon(app), pinned: model.pinned.contains(app.package), onOpen: { onOpen(app) }, onPin: { onPin(app) })
             }
             .listStyle(.plain)
             if let error = model.error {
@@ -116,6 +117,7 @@ extension AllAppsView {
 }
 
 private struct AppRow: View {
+    let deviceID: DeviceID
     let app: AndroidApp
     let icon: NSImage?
     let pinned: Bool
@@ -124,6 +126,9 @@ private struct AppRow: View {
 
     var body: some View {
         HStack(spacing: 10) {
+            if pinned {
+                KeyboardShortcuts.Recorder("", name: .init(AppWindow.preferenceKey(deviceID, app.package)))
+            }
             Button(action: onPin) {
                 Image(systemName: pinned ? "star.fill" : "star")
                     .foregroundStyle(pinned ? Color.yellow : Color.secondary)

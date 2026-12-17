@@ -77,3 +77,7 @@ import Testing
     #expect(DeviceManager.imageScript("photo")?.contains("DCIM/Camera") == true)
     #expect(DeviceManager.imageScript("other") == nil)
 }
+
+@Test func distinctAppPreferences() {
+    #expect(AppWindow.preferenceKey("a", "pkg") != AppWindow.preferenceKey("b", "pkg"))
+}
