@@ -6,6 +6,15 @@ struct NotificationStream {
     var stream: LineStream
     var task: Task<Void, Never>
 
+    var lastLookup: ContinuousClock.Instant?
+
+    static func deadline(after event: ContinuousClock.Instant, lastLookup: ContinuousClock.Instant?) -> ContinuousClock.Instant {
+        if let lastLookup, lastLookup + .seconds(2) > event {
+            return lastLookup + .seconds(2)
+        }
+        return event + .milliseconds(400)
+    }
+
     var identity: ObjectIdentifier { ObjectIdentifier(stream) }
 }
 
@@ -16,9 +25,6 @@ struct NotificationStream {
 /// a notification. After a short pause that gathers a burst, one `dumpsys notification` gives the
 /// title and text. Contents are never logged, saved or put in a Snapshot.
 extension DeviceManager {
-    /// How long to wait after an event before reading `dumpsys`, so a burst costs one read.
-    static let notificationCoalesceDelay: Duration = .seconds(2)
-
     public func muteApp(_ id: DeviceID, package: String) {
         change(id) {
             if !$0.mutedPackages.contains(package) { $0.mutedPackages.append(package) }
@@ -118,8 +124,9 @@ extension DeviceManager {
         let first = pendingNotifications[id, default: []].isEmpty
         pendingNotifications[id, default: []].append(event)
         guard first, let identity = notificationStreams[id]?.identity else { return }
+        let deadline = NotificationStream.deadline(after: .now, lastLookup: notificationStreams[id]?.lastLookup)
         Task {
-            try? await Task.sleep(for: Self.notificationCoalesceDelay)
+            try? await Task.sleep(until: deadline, clock: .continuous)
             guard notificationStreams[id]?.identity == identity else { return }
             await flushNotifications(id)
         }
@@ -129,6 +136,7 @@ extension DeviceManager {
         let identity = notificationStreams[id]?.identity
         let events = pendingNotifications.removeValue(forKey: id) ?? []
         guard !events.isEmpty, let adb = tools.url(.adb), let serial = notificationStreams[id]?.adbSerial else { return }
+        notificationStreams[id]?.lastLookup = .now
         let result = await env.runner.run(adb, ["-s", serial] + NotificationRecord.dumpsysArguments, timeout: .seconds(10))
         guard result.succeeded else {
             log.error("dumpsys notification failed with \(result.exitCode)")

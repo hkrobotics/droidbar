@@ -209,7 +209,7 @@ After the Pinned Port probe, try adb mdns services entries for the same IP and c
 
 ### Notification filters
 
-Pick multiple apps in the searchable All Apps list, with existing mutes checked. Mute on Mac also mutes the sending app from a banner. Filter muted packages per Device before scheduling any read. Older configs decode to an empty list. Batch events for two seconds without blocking logcat. mute <id> <packages> replaces the list.
+Pick multiple apps in the searchable All Apps list, with existing mutes checked. Mute on Mac also mutes the sending app from a banner. Filter muted packages per Device before scheduling any read. Older configs decode to an empty list. After quiet, gather events for 400 ms. Batch further events until two seconds after the previous lookup on that Device without blocking logcat. mute <id> <packages> replaces the list.
 
 ### Lock and sleep
 

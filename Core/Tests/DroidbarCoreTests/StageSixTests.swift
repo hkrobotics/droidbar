@@ -105,3 +105,13 @@ import Testing
     selection.toggle("second")
     #expect(selection.packages == ["hidden", "second"])
 }
+
+@Test func notificationLookupDeadlines() {
+    let event = ContinuousClock.now
+    let first = NotificationStream.deadline(after: event, lastLookup: nil)
+    #expect(first == event + .milliseconds(400))
+    for offset in [10, 900, 1999] {
+        #expect(NotificationStream.deadline(after: first + .milliseconds(offset), lastLookup: first) == first + .seconds(2))
+    }
+    #expect(NotificationStream.deadline(after: first + .seconds(3), lastLookup: first) == first + .milliseconds(3400))
+}
