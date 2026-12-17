@@ -70,6 +70,19 @@ enum RunAction {
                 for await _ in stream.lines { count += 1 }
                 print(count)
             } else if await !manager.developer(target, kind: kind, value: value) { return fail("Developer command failed") }
+        case "profile-frame":
+            guard rest.count == 4 else { return fail(usage) }
+            let crop = rest[2] == "none" ? "" : rest[2]
+            let rotation = rest[3] == "auto" ? "" : "@" + rest[3]
+            do {
+                _ = try await manager.editConfig { config in
+                    var controls = ProfileControls(options: config.profile(named: target)?.options ?? [])
+                    controls.crop = crop
+                    controls.orientation = rotation
+                    guard controls.validFrame else { throw CocoaError(.fileReadCorruptFile) }
+                    try config.setProfileOptions(target, controls.options)
+                }
+            } catch { return fail(error.localizedDescription) }
         case "boot-simulator": await manager.simulatorAction(target, .boot)
         case "shutdown-simulator": await manager.simulatorAction(target, .shutDown)
         case "start-emulator": await manager.startEmulator(target)

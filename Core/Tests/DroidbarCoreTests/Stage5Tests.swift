@@ -393,7 +393,8 @@ struct ProfileControlsTests {
         #expect(c.maxSize == 1080)
         #expect(c.codec == nil)
         #expect(c.source == .screen)
-        #expect(c.extra == ["--video-source=camera", "-m1024", "--crop=1224:1440:0:0", "--window-title=My Phone",
+        #expect(c.crop == "1224:1440:0:0")
+        #expect(c.extra == ["--video-source=camera", "-m1024", "--window-title=My Phone",
                             "--video-codec=vp8", "--camera-id=2"])
         #expect(Set(c.options) == Set(options))
     }

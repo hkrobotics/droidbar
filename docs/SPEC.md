@@ -156,7 +156,7 @@ A Profile gains a one-line `description` and an SF Symbol `icon`, both shown in 
 - A per-Device switch, off by default: "Show Notifications on Mac".
 - While the Device is Connected and the switch is on, one long-running `adb logcat -b events -v raw -T <now> notification_enqueue:I *:S` stream is read line by line. `<now>` is the Mac's time in seconds since 1970 (`-T 1` would replay the last old notification each time the stream starts). No polling: each line is the Device announcing a notification. The stream is started or restarted (on a new connection) by the refresh that runs at launch, when the menu opens, on wake and on network change, and stopped when the Device disconnects (the stream ends with its connection) or the switch goes off. The process is ended with SIGTERM (SIGKILL a second later) when stopped, so reconnecting never leaks a logcat.
 - Raw lines look like `[uid,pid,package,id,tag,user,Notification(... flags=0x.. ...),status]`; a tag may contain commas. Android 16 prints the flags by name (`flags=LOCAL_ONLY|GROUP_SUMMARY`) or as `flags=0`; all three forms are read. The matching `dumpsys` record is found by its key, `<user>|<package>|<id>|<tag>|<uid>`, else by package and id.
-- Each line gives the package, id and flags. Ongoing notifications (flag 0x2) and group summaries (flag 0x200) are ignored. After a 400 ms pause to coalesce bursts, one `dumpsys notification --noredact` is read to get the matching record's title, text and importance; importance below 3 is ignored.
+- Each line gives the package, id and flags. Ongoing notifications (flag 0x2) and group summaries (flag 0x200) are ignored. After a two-second pause to coalesce bursts, one `dumpsys notification --noredact` is read to get the matching record's title, text and importance; importance below 3 is ignored.
 - The Mac notification's title is "<App name> · <Device>", subtitle the notification's title, body its text. The same key with the same text is not shown twice. Clicking it opens that app in an App Window. The permission prompt comes when the switch is first turned on. When macOS does not allow Droidbar's notifications, mirrored ones are dropped (no alert) and the switch's row says "Allow Droidbar in System Settings › Notifications" under it (a subtitle, so the menu keeps its shape).
 - Notification contents are never logged, written to disk or included in `--dump-state`.
 
@@ -166,7 +166,7 @@ A Profile gains a one-line `description` and an SF Symbol `icon`, both shown in 
 
 ## Not scheduled
 
-QR pairing, logcat in Terminal, battery level in the menu, crop, remembering window positions, background recording with a time limit.
+QR pairing and logcat in Terminal.
 
 ## Checking work without clicking the menu
 
@@ -257,3 +257,7 @@ developer <id> link <URI>, dark, clean, restore, log <package>, clear <package> 
 ### Background recording
 
 Record in Background prompts for a positive number of seconds or blank for unlimited. Stop Recording ends either kind. record device <id> <seconds> --background also gives scrcpy a time limit.
+
+### Crop and orientation
+
+Profile controls store width:height:x:y in natural pixels and locked capture rotation in the existing options list. Old Profiles need no schema rewrite. profile-frame <name> <crop|none> <0|90|180|270|auto> updates these fields.

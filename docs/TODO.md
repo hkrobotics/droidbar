@@ -1,27 +1,3 @@
 # To do
 
 Ideas agreed as worth building, not yet designed. When one is taken up, its design goes into `SPEC.md` and it leaves this list.
-
-## Next
-
-
-## Later
-
-- [ ] **Crop and lock orientation** as Profile options.
-
-## Sound and camera
-
-Listen and Camera exist only as Profiles under "Mirror With". These put them one click away.
-
-
-## Performance
-
-In priority order. Measured on 0.2.0 with one Everyday Mirroring window and Notification Mirroring on: Droidbar itself is idle on the Mac (0% CPU); the cost is on the Device (scrcpy's server at about 20% of one core) and on the network.
-
-
-Checked, nothing to do: Everyday, Crisp and Weak Wi-Fi already pass `--no-audio`. Audio is forwarded only when the Device's Audio switch is turned on.
-
-Not worth doing: shrinking Droidbar's own memory or CPU; disconnecting idle Devices (it would break notifications and instant Mirroring).
-
-## Known gaps
-

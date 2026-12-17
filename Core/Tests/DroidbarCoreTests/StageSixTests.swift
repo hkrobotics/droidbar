@@ -92,3 +92,9 @@ import Testing
     #expect(profile.backgroundRecording(seconds: 3).options == ["--no-window", "--no-playback", "--time-limit=3"])
     #expect(profile.backgroundRecording(seconds: nil).options == ["--no-window", "--no-playback"])
 }
+
+@Test func profileFrame() {
+    let options = ["--crop=800:600:0:10", "--capture-orientation=@90"]
+    #expect(ProfileControls(options: options).options == options)
+    #expect(!ProfileControls(options: ["--crop=10:0:0:0"]).validFrame)
+}

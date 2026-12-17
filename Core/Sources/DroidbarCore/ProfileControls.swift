@@ -25,6 +25,16 @@ public struct ProfileControls: Sendable, Equatable {
 
     /// `--max-size`: the longer side in pixels; nil is the device's full resolution.
     public var maxSize: Int?
+    public var crop = ""
+    public var orientation = ""
+    public static let rotations = ["", "@0", "@90", "@180", "@270"]
+    public var validFrame: Bool {
+        guard Self.rotations.contains(orientation) else { return false }
+        if crop.isEmpty { return true }
+        let fields = crop.split(separator: ":", omittingEmptySubsequences: false)
+        let values = fields.compactMap { Int32($0) }
+        return fields.count == 4 && values.count == 4 && values[0] > 0 && values[1] > 0 && values[2] >= 0 && values[3] >= 0
+    }
     /// `--max-fps`; nil is no cap.
     public var maxFPS: Int?
     /// `--video-bit-rate`, as typed (`8M`, `500K`); empty is scrcpy's default.
@@ -78,6 +88,8 @@ public struct ProfileControls: Sendable, Equatable {
             let key = parts[0]
             let value = parts.count > 1 ? parts[1] : nil
             switch (key, value) {
+            case let ("--crop", v?): crop = v
+            case let ("--capture-orientation", v?) where Self.rotations.contains(v): orientation = v
             case let ("--max-size", v?) where Int(v).map({ $0 > 0 }) == true: maxSize = Int(v)
             case let ("--max-fps", v?) where Int(v).map({ $0 > 0 }) == true: maxFPS = Int(v)
             case let ("--video-bit-rate", v?) where !v.isEmpty: bitRate = v
@@ -135,6 +147,8 @@ public struct ProfileControls: Sendable, Equatable {
         if showTouches { o.append("--show-touches") }
         if viewOnly { o.append("--no-control") }
         if fullscreen { o.append("--fullscreen") }
+        if !crop.isEmpty { o.append("--crop=" + crop) }
+        if !orientation.isEmpty { o.append("--capture-orientation=" + orientation) }
         return o + extra
     }
 }

@@ -390,6 +390,16 @@ private struct ProfileEditor: View {
                             Text("H.264").tag(String?.some("h264"))
                         }
                     }
+                    Section("Capture") {
+                        TextField("Crop", text: $model.profileControls.crop, prompt: Text("width:height:x:y"))
+                        Picker("Lock orientation", selection: $model.profileControls.orientation) {
+                            Text("Automatic").tag("")
+                            ForEach([0, 90, 180, 270], id: \.self) { angle in
+                                Text(String(angle) + "°").tag("@" + String(angle))
+                            }
+                        }
+                        if !model.profileControls.validFrame { Text("Enter positive dimensions and nonnegative offsets in pixels.").foregroundStyle(.red) }
+                    }
                     Section("Behaviour") {
                         Toggle("Audio", isOn: $model.profileControls.audio)
                         Toggle("Always on top", isOn: $model.profileControls.alwaysOnTop)
@@ -417,7 +427,7 @@ private struct ProfileEditor: View {
                 Text(users == 0 ? "No Device has it as its default" : "Default Profile of \(users) Device\(users == 1 ? "" : "s")")
                     .font(.caption).foregroundStyle(.secondary)
                 Spacer()
-                Button("Save", action: onSave).keyboardShortcut(.defaultAction)
+                Button("Save", action: onSave).keyboardShortcut(.defaultAction).disabled(!model.profileControls.validFrame)
             }
         }
     }
