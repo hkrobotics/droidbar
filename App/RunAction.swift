@@ -36,6 +36,10 @@ enum RunAction {
             rest.firstIndex(of: name).flatMap { $0 + 1 < rest.count ? rest[$0 + 1] : nil }
         }
         switch rest[0] {
+        case "battery":
+            guard let battery = await manager.snapshot().devices.first(where: { $0.id == target })?.battery else { return fail("Battery unavailable") }
+            print(battery.label)
+            return 0
         case "boot-simulator": await manager.simulatorAction(target, .boot)
         case "shutdown-simulator": await manager.simulatorAction(target, .shutDown)
         case "start-emulator": await manager.startEmulator(target)

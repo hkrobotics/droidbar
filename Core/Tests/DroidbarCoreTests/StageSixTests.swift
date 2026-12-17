@@ -9,3 +9,9 @@ import Testing
 }
 
 @Test func quickOpenNeedsConnection() { #expect(Snapshot.empty.quickOpenDevice == nil) }
+
+@Test func lowBattery() {
+    #expect(Battery("level: 20\nstatus: 3")?.low == true)
+    #expect(Battery("level: 20\nstatus: 2")?.low == false)
+    #expect(Battery("") == nil)
+}

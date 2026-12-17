@@ -75,6 +75,7 @@ public actor DeviceManager {
     /// Devices the user disconnected: not Auto-connected again until wake or network change.
     private var userDisconnected: Set<DeviceID> = []
     /// IPs whose Scan found nothing recently, so opening the menu does not Scan them again.
+    var batteries: [DeviceID: Battery] = [:]
     var recentScanMisses: [String: ContinuousClock.Instant] = [:]
     private var activity: String?
     var message: String?
@@ -220,6 +221,11 @@ public actor DeviceManager {
         }
         // Reads active reverses everywhere; applies missing ones only when changes are allowed.
         await syncPortReverses(adb: adb)
+        for device in configManager.config.devices {
+            guard let serial = adbSerial(for: .device(device.id)) else { batteries[device.id] = nil; continue }
+            let result = await env.runner.run(adb, ["-s", serial, "shell", "dumpsys", "battery"], timeout: .seconds(3))
+            batteries[device.id] = result.succeeded ? Battery(result.stdout) : nil
+        }
         syncNotificationStreams()
         publish()
     }
@@ -918,6 +924,7 @@ public actor DeviceManager {
             )
             row.effective = device.overrides.effective(for: config.defaultProfile(for: device))
             row.notifications = device.notifications
+            row.battery = batteries[device.id]
             row.notificationsStreaming = notificationStreams[device.id] != nil
             row.pinnedApps = device.pinnedApps
             row.recentApps = device.recentAppsToShow

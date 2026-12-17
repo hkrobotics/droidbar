@@ -62,6 +62,7 @@ public struct DeviceRow: Codable, Sendable, Equatable, Identifiable {
     /// Profile's options with the overrides applied.
     public var effective = EffectiveSwitches(options: [])
     /// Notification Mirroring is switched on.
+    public var battery: Battery?
     public var notifications = false
     /// A `notification_enqueue` stream is running for it.
     public var notificationsStreaming = false
@@ -205,4 +206,23 @@ extension Snapshot {
 
 extension Snapshot {
     public var quickOpenDevice: DeviceRow? { devices.first { $0.status.isConnected } }
+}
+
+public struct Battery: Codable, Sendable, Equatable {
+    public var level: Int
+    public var charging: Bool
+    public var low: Bool { !charging && level <= 20 }
+    public var label: String { "\(level)%" + (charging ? " ⚡" : "") }
+
+    public init?(_ dump: String) {
+        var values: [String: Int] = [:]
+        for line in dump.split(separator: "\n") {
+            let pair = line.split(separator: ":", maxSplits: 1)
+            if pair.count == 2 { values[pair[0].trimmingCharacters(in: .whitespaces)] = Int(pair[1].trimmingCharacters(in: .whitespaces)) }
+        }
+        let scale = values["scale"] ?? 100
+        guard let raw = values["level"], scale > 0, scale <= 100000, (0...scale).contains(raw) else { return nil }
+        level = raw * 100 / scale
+        charging = values["status"] == 2 || values["status"] == 5
+    }
 }

@@ -209,7 +209,7 @@ public enum MenuBuilder {
         }
         for device in snapshot.devices {
             rows.append(.item(MenuItemModel(
-                device.name,
+                device.name + (device.battery.map { " · " + $0.label } ?? ""),
                 subtitle: statusLine(device),
                 icon: deviceIcon(device),
                 action: snapshot.has(.adb) && device.isRemembered ? .primary(device.id) : nil,

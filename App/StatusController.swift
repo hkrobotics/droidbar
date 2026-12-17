@@ -7,6 +7,7 @@ final class StatusController {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
     private let menu = StatusMenu()
     private let manager: DeviceManager
+    private var warned = Set<DeviceID>()
     private var snapshot = Snapshot.empty
     private var observers: SystemObservers?
     private let pairWindow: PairWindowController
@@ -76,6 +77,13 @@ final class StatusController {
         var snapshot = snapshot
         snapshot.macNotificationsDenied = notifier.denied
         self.snapshot = snapshot
+        for device in snapshot.devices {
+            guard let battery = device.battery else { continue }
+            if !battery.low { warned.remove(device.id) }
+            else if warned.insert(device.id).inserted {
+                notifier.notify(title: "\(device.name) battery low", body: battery.label)
+            }
+        }
         if !isFlashing { updateIcon() }
         menu.apply(MenuBuilder.build(snapshot))
         dropTarget?.attach(to: statusItem.button)

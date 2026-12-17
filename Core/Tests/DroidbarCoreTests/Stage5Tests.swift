@@ -863,7 +863,7 @@ final class DumpsysRunner: CommandRunning {
     }
 
     func run(_ executable: URL, _ arguments: [String], environment: [String: String]?, timeout: Duration) async -> ProcessResult {
-        if arguments.contains("dumpsys") {
+        if arguments.contains("dumpsys") && arguments.contains("notification") {
             dumps.withLock { $0 += 1 }
             return ProcessResult(exitCode: 0, stdout: dump)
         }

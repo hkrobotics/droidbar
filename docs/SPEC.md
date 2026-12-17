@@ -197,3 +197,7 @@ Offer Copy code for a single 4–8 digit number with a verification hint. Re-rea
 ### Quick Open
 
 Option-Shift-O focuses All Apps for the first Connected Device in menu order. Settings can reassign it. quick-open <query> opens the first matching user app for four seconds.
+
+### Battery
+
+Read dumpsys battery on refresh. Show percent and charging on the Device row. Notify once at or below 20% until charging or recovery. battery <id> prints the reading.
