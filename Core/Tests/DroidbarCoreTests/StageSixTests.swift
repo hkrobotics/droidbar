@@ -31,3 +31,8 @@ import Testing
     #expect(device.nickname == "Desk")
     #expect(device.mutedPackages == [])
 }
+
+@Test func migrateEveryday() throws {
+    let device = try JSONDecoder().decode(DeviceConfig.self, from: Data(#"{"serial":"fixture"}"#.utf8))
+    #expect(!device.everyday30)
+}

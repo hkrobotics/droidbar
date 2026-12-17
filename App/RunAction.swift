@@ -48,6 +48,7 @@ enum RunAction {
             await manager.pauseNotifications("lock", paused: true)
             print(await manager.notificationStreamDevices().contains(target) ? "running" : "paused")
             await manager.pauseNotifications("lock", paused: false)
+        case "everyday-30": await manager.toggleEveryday30(target)
         case "boot-simulator": await manager.simulatorAction(target, .boot)
         case "shutdown-simulator": await manager.simulatorAction(target, .shutDown)
         case "start-emulator": await manager.startEmulator(target)

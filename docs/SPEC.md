@@ -213,3 +213,7 @@ Mute a comma-separated list of packages per Device before scheduling any read. O
 ### Lock and sleep
 
 Keep independent sleep and screen lock flags. Stop streams while either is active and reconcile on wake and unlock. notification-pause <id> checks stream suspension.
+
+### Everyday frame rate
+
+A per-Device switch replaces the Everyday frame cap on the next start. Missing values migrate to off during decoding. everyday-30 <id> toggles it.

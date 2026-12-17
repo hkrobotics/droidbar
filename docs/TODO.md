@@ -27,7 +27,6 @@ Listen and Camera exist only as Profiles under "Mirror With". These put them one
 
 In priority order. Measured on 0.2.0 with one Everyday Mirroring window and Notification Mirroring on: Droidbar itself is idle on the Mac (0% CPU); the cost is on the Device (scrcpy's server at about 20% of one core) and on the network.
 
-- [ ] **30 fps for Everyday, as a switch** and not a new default, to cut the Device's encoding work.
 
 Checked, nothing to do: Everyday, Crisp and Weak Wi-Fi already pass `--no-audio`. Audio is forwarded only when the Device's Audio switch is turned on.
 

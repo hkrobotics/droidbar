@@ -53,6 +53,7 @@ public enum MenuAction: Hashable, Sendable {
     case showAllApps(DeviceID)
     /// Brings an open App Window to the front.
     case focusAppWindow(pid: Int32)
+    case everyday30(DeviceID)
     case mute(DeviceID)
     case toggleNotifications(DeviceID)
     case useKeyboardAndMouse(DeviceID)
@@ -321,6 +322,7 @@ public enum MenuBuilder {
                                             action: .toggleStayAwake(id), checked: e.stayAwake)))
 
             rows.append(.header("Notifications"))
+            rows.append(.item(MenuItemModel("30 fps for Everyday", icon: MenuIcon("speedometer"), action: .everyday30(id), checked: device.everyday30)))
             rows.append(notificationsItem(device, snapshot: snapshot))
             rows.append(.item(MenuItemModel("Mute Notifications from Apps…", icon: MenuIcon("bell.slash"), action: .mute(id))))
         }

@@ -248,6 +248,7 @@ public struct DeviceConfig: Codable, Sendable, Equatable {
     public var lastUsed: Date?
     /// Notification Mirroring: show the Device's notifications on this Mac. Off by default.
     public var mutedPackages: [String] = []
+    public var everyday30: Bool = false
     public var notifications: Bool
     /// Apps pinned to the top of "Open App".
     public var pinnedApps: [AppRef]
@@ -279,7 +280,7 @@ public struct DeviceConfig: Codable, Sendable, Equatable {
 
     enum CodingKeys: String, CodingKey, CaseIterable {
         case serial, nickname, lastIP, kind, autoConnect, pinnedPort, profile, overrides, portReverses
-        case model, detectedKind, lastUsed, mutedPackages, notifications, pinnedApps, recentApps
+        case model, detectedKind, lastUsed, mutedPackages, everyday30, notifications, pinnedApps, recentApps
     }
 
     public init(from decoder: any Decoder) throws {
@@ -297,6 +298,7 @@ public struct DeviceConfig: Codable, Sendable, Equatable {
         detectedKind = try c.decodeIfPresent(Kind.self, forKey: .detectedKind)
         lastUsed = try c.decodeIfPresent(Date.self, forKey: .lastUsed)
         mutedPackages = try c.decodeIfPresent([String].self, forKey: .mutedPackages) ?? []
+        everyday30 = try c.decodeIfPresent(Bool.self, forKey: .everyday30) ?? false
         notifications = try c.decodeIfPresent(Bool.self, forKey: .notifications) ?? false
         pinnedApps = try c.decodeIfPresent([AppRef].self, forKey: .pinnedApps) ?? []
         recentApps = try c.decodeIfPresent([AppRef].self, forKey: .recentApps) ?? []
@@ -323,6 +325,7 @@ public struct DeviceConfig: Codable, Sendable, Equatable {
         try c.encodeIfPresent(detectedKind, forKey: .detectedKind)
         try c.encodeIfPresent(lastUsed, forKey: .lastUsed)
         if mutedPackages != [] { try c.encode(mutedPackages, forKey: .mutedPackages) }
+        if everyday30 { try c.encode(true, forKey: .everyday30) }
         if notifications { try c.encode(notifications, forKey: .notifications) }
         if !pinnedApps.isEmpty { try c.encode(pinnedApps, forKey: .pinnedApps) }
         if !recentApps.isEmpty { try c.encode(recentApps, forKey: .recentApps) }

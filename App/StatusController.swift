@@ -224,6 +224,7 @@ final class StatusController {
             guard let device = snapshot.devices.first(where: { $0.id == id }) else { return }
             allAppsWindow.show(device)
         case let .focusAppWindow(pid): bringToFront(pid: pid)
+        case let .everyday30(id): Task { await manager.toggleEveryday30(id) }
         case let .mute(id):
             let initial = snapshot.devices.first { $0.id == id }?.mutedPackages.joined(separator: ", ") ?? ""
             if let names = prompt(title: "Mute Notifications from Apps", message: "Enter package names separated by commas. Clear to mirror all apps.", placeholder: "com.example.app", initial: initial, button: "Save") {

@@ -533,10 +533,13 @@ public actor DeviceManager {
             : profile
         let context = ScrcpyArguments.Context(nickname: name, adbSerial: adbSerial, recordingsFolder: config.recordingsFolder,
                                               windowHeight: env.mirrorWindowHeight())
-        let args = recording
+        var args = recording
             ? ScrcpyArguments.buildRecording(profile: profile, overrides: overrides, context: context,
                                              path: RecordingPath.make(folder: config.recordingsFolder, name: name))
             : ScrcpyArguments.build(profile: profile, overrides: overrides, context: context)
+        if case let .device(id) = target, config.device(id)?.everyday30 == true, profile.name == Profile.everydayName {
+            ScrcpyArguments.set(&args, "--max-fps", value: "30")
+        }
         let recordingPath = RecordingPath.recordedFile(in: args)
         if let folder = ScrcpyArguments.recordingDirectory(in: args) {
             do {
@@ -934,6 +937,7 @@ public actor DeviceManager {
             row.notifications = device.notifications
             row.battery = batteries[device.id]
             row.mutedPackages = device.mutedPackages
+            row.everyday30 = device.everyday30
             row.notificationsStreaming = notificationStreams[device.id] != nil
             row.pinnedApps = device.pinnedApps
             row.recentApps = device.recentAppsToShow
@@ -999,5 +1003,12 @@ public actor DeviceManager {
         snapshot.customCommands = config.customCommands
         snapshot.appWindows = appWindows.values.sorted { $0.openedAt < $1.openedAt }.map(\.row)
         return snapshot
+    }
+}
+
+extension DeviceManager {
+    public func toggleEveryday30(_ id: DeviceID) {
+        change(id) { $0.everyday30.toggle() }
+        publish()
     }
 }
