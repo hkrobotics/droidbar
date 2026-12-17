@@ -8,6 +8,7 @@ struct AppWindowSession: Equatable {
     var title: String
     /// It plays the Device's sound on the Mac.
     var audio = false
+    var wantsAudio = false
     var openedAt: ContinuousClock.Instant = .now
     var closeRequested = false
 
@@ -100,9 +101,6 @@ extension DeviceManager {
         let deviceName = displayName(of: appTarget(id))
         let appName = package.map { name ?? appName(for: $0, on: id) }
         let title = AppWindow.title(appName: appName, deviceName: deviceName)
-        let switches = appWindowSwitches(id)
-        let args = AppWindow.arguments(package: package, title: title, adbSerial: serial, size: env.appWindowSize(),
-                                       dpi: config.appWindowDPI ?? AppWindow.defaultDPI, switches: switches)
         let logFile = scrcpyLogFile("app-" + id)
         let offset = Self.fileSize(logFile)
         // The app's icon (about a second the first time), with those of the apps the menu lists.
@@ -110,11 +108,14 @@ extension DeviceManager {
             let listed = config.device(id).map { ($0.pinnedApps + $0.recentApps).map(\.package) } ?? []
             await loadAppIcons(id, packages: [package] + listed)
         }
+        let switches = appWindowSwitches(id)
+        let args = AppWindow.arguments(package: package, title: title, adbSerial: serial, size: env.appWindowSize(),
+                                       dpi: config.appWindowDPI ?? AppWindow.defaultDPI, switches: switches)
         do {
             let pid = try spawnScrcpy(scrcpy, adb: adb, arguments: args, logFile: logFile,
                                       icon: package.flatMap { cachedIcon(id, package: $0) })
             log.info("App Window \(pid) opened with \(args.joined(separator: " "), privacy: .private)")
-            appWindows[pid] = AppWindowSession(pid: pid, deviceID: id, package: package, title: title, audio: switches.audio)
+            appWindows[pid] = AppWindowSession(pid: pid, deviceID: id, package: package, title: title, audio: switches.audio, wantsAudio: appWindowSwitches(id, ignoreOwner: true).audio)
             exitWatcher.watch(pid) { [weak self] status in
                 guard let self else { return }
                 Task { await self.appWindowClosed(pid, status: status, logFile: logFile, offset: offset) }
@@ -136,12 +137,11 @@ extension DeviceManager {
     /// The switches a new App Window on this target starts with: the Device's own (its overrides
     /// over its default Profile), or the Everyday Profile's for an emulator. Audio is left to the
     /// session that already plays it: two scrcpy processes would play the same sound twice.
-    func appWindowSwitches(_ id: DeviceID) -> AppWindow.Switches {
+    func appWindowSwitches(_ id: DeviceID, ignoreOwner: Bool = false) -> AppWindow.Switches {
         let config = configManager.config
-        let target = appTarget(id)
         let effective = config.device(id).map { $0.overrides.effective(for: config.defaultProfile(for: $0)) }
             ?? EffectiveSwitches(options: config.everydayProfile?.options ?? [])
-        let audioTaken = sessions[target]?.audio == true || appWindows.values.contains { $0.deviceID == id && $0.audio }
+        let audioTaken = !ignoreOwner && audioOwner(id) != nil
         return AppWindow.Switches(audio: effective.audio && !audioTaken, alwaysOnTop: effective.alwaysOnTop,
                                   stayAwake: effective.stayAwake)
     }
@@ -149,6 +149,7 @@ extension DeviceManager {
     /// An App Window's scrcpy exited. App Windows are never restarted; a failure is reported.
     func appWindowClosed(_ pid: Int32, status: Int32?, logFile: URL?, offset: UInt64) {
         guard let session = appWindows.removeValue(forKey: pid) else { return }
+        reconcileAudio(session.deviceID)
         eventHandler?(.appWindowClosed(title: session.title, pid: pid, status: status))
         if MirrorRestartPolicy.isFailure(status), !session.closeRequested {
             let reason = ScrcpyFailure.reason(fromLog: Self.logTail(logFile, from: offset))
@@ -226,5 +227,36 @@ extension DeviceManager {
             message = "Keyboard & Mouse for \(displayName(of: .device(id))) ended" + (reason.map { ": \($0)" } ?? " (\(status ?? -1))")
         }
         publish()
+    }
+}
+
+extension DeviceManager {
+    public func audioOwner(_ id: DeviceID) -> Int32? {
+        if let session = sessions[appTarget(id)], session.audio { return session.pid }
+        return audioHelpers[id] ?? appWindows.values.first { $0.deviceID == id && $0.audio }?.pid
+    }
+
+    func reconcileAudio(_ id: DeviceID) {
+        let target = appTarget(id)
+        let needed = sessions[target]?.wantsAudio == true || appWindows.values.contains {
+            $0.deviceID == id && !$0.closeRequested && $0.wantsAudio
+        }
+        if !needed {
+            if let pid = audioHelpers.removeValue(forKey: id) { kill(pid, SIGTERM) }
+            return
+        }
+        guard audioOwner(id) == nil, let adb = tools.url(.adb), let scrcpy = tools.url(.scrcpy),
+              let serial = adbSerial(for: target) else { return }
+        do {
+            let pid = try spawnScrcpy(scrcpy, adb: adb, arguments: MediaMode.output.options + ["--serial=" + serial], logFile: nil)
+            audioHelpers[id] = pid
+            exitWatcher.watch(pid) { [weak self] _ in
+                Task { await self?.audioEnded(id, pid: pid) }
+            }
+        } catch { message = "Could not resume Audio" }
+    }
+
+    private func audioEnded(_ id: DeviceID, pid: Int32) {
+        if audioHelpers[id] == pid { audioHelpers[id] = nil }
     }
 }

@@ -60,3 +60,8 @@ import Testing
     #expect(result.stdout == "fixture")
     #expect(result.stderr.isEmpty)
 }
+
+@Test func handoverUsesWindowlessOutput() {
+    #expect(ScrcpyArguments.isWindowless(MediaMode.output.options))
+    #expect(ScrcpyArguments.playsAudio(MediaMode.output.options))
+}

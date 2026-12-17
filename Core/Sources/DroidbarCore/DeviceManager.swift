@@ -53,6 +53,7 @@ public actor DeviceManager {
         var windowless = false
         /// It plays the Device's sound on the Mac. Unknown (false) for a session found running.
         var audio = false
+        var wantsAudio = false
     }
 
     let env: Environment
@@ -105,6 +106,7 @@ public actor DeviceManager {
 
     // App Windows, keyboard and mouse, Notification Mirroring (stage 5)
     /// Open App Windows by scrcpy pid. Several per Device, apart from `sessions`.
+    var audioHelpers: [DeviceID: Int32] = [:]
     var appWindows: [Int32: AppWindowSession] = [:]
     /// `--list-apps` results per Device, kept for the session.
     var appLists: [DeviceID: [AndroidApp]] = [:]
@@ -540,6 +542,15 @@ public actor DeviceManager {
         if case let .device(id) = target, config.device(id)?.everyday30 == true, profile.name == Profile.everydayName {
             ScrcpyArguments.set(&args, "--max-fps", value: "30")
         }
+        let wantsAudio = ScrcpyArguments.playsAudio(args)
+        if case let .device(id) = target, wantsAudio, audioOwner(id) != nil {
+            guard !ScrcpyArguments.isWindowless(args) else {
+                message = "Another window is playing this Device’s sound"
+                publish()
+                return false
+            }
+            args.append("--no-audio")
+        }
         let recordingPath = RecordingPath.recordedFile(in: args)
         if let folder = ScrcpyArguments.recordingDirectory(in: args) {
             do {
@@ -558,7 +569,7 @@ public actor DeviceManager {
                                                                 recordingPath: recordingPath, restartAttempt: restartAttempt,
                                                                 logFile: logFile, logOffset: logOffset,
                                                                 windowless: ScrcpyArguments.isWindowless(args),
-                                                                audio: ScrcpyArguments.playsAudio(args)))
+                                                                audio: ScrcpyArguments.playsAudio(args), wantsAudio: wantsAudio))
             eventHandler?(.sessionStarted(name: name, pid: pid, attempt: restartAttempt))
             return true
         } catch {
@@ -668,7 +679,7 @@ public actor DeviceManager {
     public func detectRunningMirrors() async {
         let ps = await env.runner.run(URL(fileURLWithPath: "/bin/ps"), ScrcpyProcessParser.psArguments, timeout: .seconds(3))
         guard ps.succeeded else { return }
-        let tracked = Set(sessions.values.map(\.pid))
+        let tracked = Set(sessions.values.map(\.pid)).union(audioHelpers.values).union(appWindows.keys)
         for process in ScrcpyProcessParser.parse(ps.stdout) where !tracked.contains(process.pid) {
             guard let target = target(forAdbSerial: process.adbSerial) else { continue }
             if sessions[target] == nil {
@@ -715,6 +726,7 @@ public actor DeviceManager {
     func mirroringEnded(_ target: AndroidTarget, pid: Int32, status: Int32?) async {
         guard let session = sessions[target], session.pid == pid else { return }
         sessions[target] = nil
+        if case let .device(id) = target { reconcileAudio(id) }
         let name = displayName(of: target)
         if let path = session.recordingPath {
             let size = (try? FileManager.default.attributesOfItem(atPath: path)[.size] as? Int) ?? 0

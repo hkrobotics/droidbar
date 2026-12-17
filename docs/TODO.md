@@ -31,4 +31,3 @@ Not worth doing: shrinking Droidbar's own memory or CPU; disconnecting idle Devi
 
 ## Known gaps
 
-- [ ] **Audio hand-over.** Only one scrcpy process per Device plays its sound. When that window closes while others stay open, the sound goes back to the Device's speaker; the remaining windows were started silent. One of them should take the audio over.

@@ -229,3 +229,7 @@ Use --mode front, back, torch, zoom or cameraRecord. Torch and 2× zoom start on
 ### Use as Webcam
 
 Open the front camera at 1280 × 720 pixels with a helper explaining OBS window capture and Virtual Camera. --mode webcam opens the same capture window without the instructions.
+
+### Audio hand-over
+
+When the audio owner closes, keep surviving windows intact. A tracked windowless output process serves the remaining windows that requested Audio and ends with the last one. audio-owner <id> reports current ownership in the manager.
