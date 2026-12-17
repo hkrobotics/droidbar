@@ -262,3 +262,28 @@ Record in Background prompts for a positive number of seconds or blank for unlim
 ### Crop and orientation
 
 Profile controls store width:height:x:y in natural pixels and locked capture rotation in the existing options list. Old Profiles need no schema rewrite. profile-frame <name> <crop|none> <0|90|180|270|auto> updates these fields.
+
+## Stage 7: the panel and Settings (version 0.4.0)
+
+### The panel
+
+- The status item opens a panel in place of an `NSMenu`, drawn like the system's own menu-bar panels (Wi-Fi, Sound): glass (`NSGlassEffectView` on macOS 26 and later, the menu material before), 340 points wide, a title row with round buttons, section titles, rules between sections, a soft rounded highlight under the pointer.
+- The panel draws the same `MenuEntry` values `MenuBuilder` makes. What it offers is still decided and tested in the core; `App/StatusPanel.swift` and `App/PanelViews.swift` decide only how it looks and moves.
+- Rows that had a submenu open a page inside the panel instead, with a back button (also Escape and ←). Escape on the first page, a click anywhere else or a change of Space closes the panel. ⌘, and ⌘Q work while it is open.
+- First page: "Droidbar" with Add Device and Scan Network as round buttons; Devices as rows with a round badge in the status colour (green Connected, blue Mirroring, red Recording, orange needs attention, grey otherwise), the status line under the name and the battery on the right. Clicking the row does its primary action; its chevron opens the Device's page.
+- A Device's page: its four most used actions as round tiles (Mirror or Stop, Apps, Screenshot, Record or Stop), "Mirror With", then three groups, each row opening a page: **Use As** (Sound, Camera, Use Mac Keyboard & Mouse), **Device** (Phone Controls, Send to Device, Grab from Device, Record in Background…) and **Settings** (Mirroring Options, Notifications, Connection, Developer Tools, Custom Commands), then Rename… and Forget….
+- On/off settings are switches. Flipping one, choosing a default Profile, resolution or camera zoom, or pressing a Phone Control leaves the panel open; every other action closes it first, so a dialog or window never opens under it.
+- A page taller than the screen scrolls.
+- Not carried over from the menu: moving through rows with the arrow keys.
+
+### Settings
+
+- A sidebar window like System Settings: General, Profiles, Port Reverses, Custom Commands, Tools, each a grouped form. It can be resized.
+- Profiles and Custom Commands are a list; a row opens its editor in the same page. A Profile's icon is picked from a grid (a symbol name typed in the config file is kept), its bitrate from a list. Crop, locked orientation and extra scrcpy options are under "Advanced".
+- A problem with the config file, or a refused edit, shows as a banner above the page.
+
+### Checking the design from the command line
+
+- `render-panel <out.png> [--path <row>,<row>…] [--snapshot <dump-state.json>] [--light]` draws a page of the panel into a PNG, from the live state or from a saved (and possibly edited) `--dump-state` output. The glass is replaced by a flat background.
+- `render-settings <out.png> [--page general|profiles|portReverses|commands|tools] [--profile <name>] [--light]` draws a Settings page. The sidebar does not draw in this mode.
+- `--open-panel` (with the normal app launch) opens the panel three seconds after start, as a click would.

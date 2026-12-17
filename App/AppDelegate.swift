@@ -34,6 +34,13 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Logger.app.info("Droidbar starting, config at \(self.configFile.url.path, privacy: .private)")
         controller = StatusController(configFile: configFile)
+        // For checking the panel from the command line: open it as a click would.
+        if CommandLine.arguments.contains("--open-panel") {
+            Task {
+                try? await Task.sleep(for: .seconds(3))
+                controller?.openMenu()
+            }
+        }
     }
 
     func applicationWillTerminate(_ notification: Notification) {

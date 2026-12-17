@@ -24,6 +24,7 @@ enum RunAction {
       list-apps <device id> [--names]
       open-app <device id> <package>|desktop [<seconds>]
       watch-notifications <device id> <seconds> [--show <package>]
+      render-settings <out.png> [--page general|profiles|portReverses|commands|tools] [--profile <name>] [--light]
       render-panel <out.png> [--path <row>,<row>…] [--snapshot <dump-state.json>] [--light]
     """
 
@@ -44,6 +45,14 @@ enum RunAction {
             rest.firstIndex(of: name).flatMap { $0 + 1 < rest.count ? rest[$0 + 1] : nil }
         }
         switch rest[0] {
+        case "render-settings":
+            // render-settings <out.png> [--page general|profiles|portReverses|commands|tools] [--profile <name>] [--light]
+            let controller = SettingsWindowController(manager: manager)
+            let page = option("--page").flatMap(SettingsPage.init(rawValue:)) ?? .general
+            guard let png = await controller.renderPNG(page: page, editProfile: option("--profile"), tools: await manager.snapshot().tools,
+                                                       dark: !rest.contains("--light")),
+                  (try? png.write(to: URL(fileURLWithPath: target))) != nil else { return fail("Could not render Settings") }
+            return 0
         case "render-panel":
             // render-panel <out.png> [--path 1,0] [--snapshot <dump-state.json>] [--light]
             var snapshot = await manager.snapshot()

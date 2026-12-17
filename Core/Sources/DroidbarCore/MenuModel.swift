@@ -477,12 +477,12 @@ public enum MenuBuilder {
         }
         children += pinned + recent
         if !pinned.isEmpty || !recent.isEmpty { children.append(.separator) }
-        children.append(.item(MenuItemModel("All Apps…", icon: MenuIcon("square.grid.2x2"), action: .showAllApps(id),
+        children.append(.item(MenuItemModel("All Apps…", icon: MenuIcon("magnifyingglass"), action: .showAllApps(id),
                                             enabled: usable)))
         children.append(.item(MenuItemModel("New Desktop", subtitle: "An empty screen to open apps on",
                                             icon: MenuIcon("macwindow.badge.plus"), action: .openApp(id, package: nil),
                                             enabled: usable)))
-        return .item(MenuItemModel("Open App", detail: open.isEmpty ? nil : "\(open.count)", icon: MenuIcon("square.on.square"),
+        return .item(MenuItemModel("Open App", detail: open.isEmpty ? nil : "\(open.count)", icon: MenuIcon("square.grid.2x2"),
                                    enabled: usable, children: children))
     }
 
