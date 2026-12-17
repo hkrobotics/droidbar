@@ -41,8 +41,13 @@ fi
 
 echo "Uploading to Apple's notary service…"
 options "$work/upload.plist" "<key>destination</key><string>upload</string>"
-xcodebuild -exportArchive -archivePath "$work/Droidbar.xcarchive" -exportPath "$work/upload" \
-  -exportOptionsPlist "$work/upload.plist" -allowProvisioningUpdates 2>&1 | grep -E "error|EXPORT" || true
+upload_log=$(xcodebuild -exportArchive -archivePath "$work/Droidbar.xcarchive" -exportPath "$work/upload" \
+  -exportOptionsPlist "$work/upload.plist" -allowProvisioningUpdates 2>&1 || true)
+if ! grep -q "EXPORT SUCCEEDED" <<<"$upload_log"; then
+  grep -E "error|Accounts" <<<"$upload_log" >&2 || true
+  echo "upload failed. If it says No Accounts, sign in again in Xcode > Settings > Accounts" >&2
+  exit 1
+fi
 
 echo "Waiting for notarization…"
 for _ in $(seq 1 45); do
