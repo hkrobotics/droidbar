@@ -4,7 +4,6 @@ Ideas agreed as worth building, not yet designed. When one is taken up, its desi
 
 ## Next
 
-- [ ] **Battery in the menu.** Level and charging on each Device row, and a Mac notification when it runs low.
 
 ## Later
 
@@ -40,4 +39,3 @@ Not worth doing: shrinking Droidbar's own memory or CPU; disconnecting idle Devi
 ## Known gaps
 
 - [ ] **Audio hand-over.** Only one scrcpy process per Device plays its sound. When that window closes while others stay open, the sound goes back to the Device's speaker; the remaining windows were started silent. One of them should take the audio over.
-- [ ] **Menu icons do not show** on the main development Mac (macOS 27.2), although every row sets one. Cause unknown.

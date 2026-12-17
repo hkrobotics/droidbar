@@ -105,6 +105,8 @@ final class StatusMenu: NSMenu, NSMenuDelegate {
         }
         item.badge = model.detail.map { NSMenuItemBadge(string: $0) }
         item.image = model.icon.flatMap(Self.image)
+        // macOS 27 hides menu item images unless the item asks for them.
+        if #available(macOS 27.0, *) { item.preferredImageVisibility = .visible }
         item.state = model.checked ? .on : .off
         item.isEnabled = model.enabled
         if item.keyEquivalent != model.keyEquivalent { item.keyEquivalent = model.keyEquivalent }
