@@ -48,8 +48,20 @@ _Avoid_: Casting, streaming, session
 ## Mirroring
 
 **Profile**:
-A named set of mirroring options, shared across Devices. Each Known Device has a default Profile.
+A named set of mirroring options with a purpose, such as Everyday or Gaming, shared across Devices. Each Known Device has a default Profile.
 _Avoid_: Preset, config, flags
+
+**App Window**:
+One Android app running on its own virtual screen, shown in a resizable Mac window. The Device's own screen stays free.
+_Avoid_: App mirror, desktop mode, virtual display
+
+**Desktop**:
+An App Window with no app: an empty virtual screen to work in.
+_Avoid_: Second screen, DeX
+
+**Notification Mirroring**:
+A Device's opt-in setting that shows the notifications it receives as Mac notifications.
+_Avoid_: Notification sync, forwarding
 
 ## Reaching devices
 

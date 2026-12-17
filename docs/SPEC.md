@@ -121,9 +121,57 @@ VIRTUAL DEVICES
 - Install APK by dropping `.apk` files on the status item: one Connected Device or running emulator installs there (`adb -s <addr> install -r <path>`, 180 s timeout); several show a small menu to pick; none shows a notification. Success flashes the checkmark; failure notifies with the tail of adb's output.
 - Departure: running emulators also get Mirror and Stop Mirroring (besides Record and Screenshot), through the same session code as Devices, so recording and the restart rule can be checked against an emulator.
 
-## Stage 4 (not scheduled)
+## Stage 5: purposes, App Windows and notifications (version 0.2.0)
 
-QR pairing, a phone app in its own Mac window, logcat in Terminal, battery level in the menu.
+Checked on a Redmi Note 10S (Android 13) with scrcpy 5.1: `--new-display` with `--start-app` works, the phone has a hardware H.265 encoder, `--list-apps` returns 144 apps in about 5 s, and new notifications appear in the `events` log buffer as `notification_enqueue` lines.
+
+### Profiles by purpose
+
+A Profile gains a one-line `description` and an SF Symbol `icon`, both shown in "Mirror With" and "Default Profile". Default Profiles:
+
+| Profile | Icon | Options |
+|---|---|---|
+| Everyday | `rectangle.on.rectangle` | `--max-size=1080 --max-fps=60 --video-bit-rate=8M --no-audio --always-on-top` |
+| Crisp | `text.magnifyingglass` | `--video-codec=h265 --max-fps=60 --video-bit-rate=16M --no-audio --always-on-top` |
+| Weak Wi-Fi | `wifi.exclamationmark` | `--max-size=720 --max-fps=30 --video-bit-rate=2M --video-buffer=50 --no-audio --always-on-top` |
+| Desk | `moon` | Everyday plus `--turn-screen-off --stay-awake --power-off-on-close` |
+| Present | `hand.tap` | `--max-fps=60 --video-bit-rate=12M --show-touches --no-control --stay-awake` |
+| Gaming | `gamecontroller` | `--max-size=1080 --max-fps=60 --video-bit-rate=12M --video-buffer=0 --keyboard=uhid --mouse=uhid --gamepad=uhid` |
+| Watch | `play.rectangle` | `--max-size=1080 --max-fps=60 --video-bit-rate=12M --fullscreen` |
+| Camera | `camera` | `--video-source=camera --camera-facing=back --camera-size=1920x1080 --no-audio --always-on-top` |
+| Listen | `headphones` | `--no-video --audio-source=playback --audio-dup` |
+| TV | `tv` | `--max-size=480 --max-fps=15 --video-bit-rate=2M --keyboard=uhid --no-audio --always-on-top` |
+
+- Record is no longer a Profile (it is a menu action); "Screen off" became Desk. Phones default to Everyday, TVs to TV.
+- If a Profile fails to start because the device lacks something it needs (H.265, camera, UHID), the menu message names the Profile and the reason from scrcpy's output, and Mirroring is not auto-restarted for that failure.
+- Per-Device overrides become three-state: unset means "what the Profile says". The menu shows the effective value (default Profile plus override) and a click sets the override to the opposite. Audio and Always on Top are no longer forced on every Profile.
+- Migration, once, when the config has no `configVersion` or one below 2: Profiles whose name and options still equal the old defaults are replaced by the new set (Balanced→Everyday, Sharp→Crisp, Light→Weak Wi-Fi, Screen off→Desk, Record removed), a Device's default Profile name is mapped the same way, edited or user-made Profiles are kept, and override values equal to the old defaults (audio off, always on top on, screen off off, stay awake off) become unset. Then `configVersion` is 2.
+- Settings edits a Profile with controls (resolution, frame rate, bitrate, codec, audio, always on top, screen off, stay awake, show touches, view only, fullscreen, source: screen / back camera / front camera / audio only) plus an "Extra options" field for anything else. Options the controls do not understand are preserved in that field.
+
+### App Windows
+
+- An App Window runs one Android app on its own virtual screen in a resizable Mac window, leaving the Device's own screen free: `--new-display=<W>x<H>/<dpi> --flex-display --start-app=<package> --no-audio --window-title="<App> · <Device>"`.
+- It opens desktop-shaped: 80% of the main display's height, 16:10, capped at 90% of its width. The virtual screen starts at the window's pixel size. The density defaults to 240 and is `appWindowDPI` in the config.
+- Device submenu "Open App ▸": pinned apps, then up to 5 recently opened, then "All Apps…" and "New Desktop" (the same virtual screen with no app). Open App Windows are listed at the top with a checkmark; clicking one brings it to the front.
+- "All Apps…" opens a searchable window listing the Device's apps (user apps first, system apps behind a switch), from `scrcpy --list-apps`, cached per Device for the session with a Refresh button and a spinner while loading. Clicking an app opens it; a star pins it.
+- Several App Windows can be open per Device, alongside ordinary Mirroring. They are tracked so Stop All Mirroring closes them and the menu-bar icon counts them as Mirroring; they are not auto-restarted. Closing the window ends the app on the virtual screen (scrcpy's default).
+- Pinned and recent apps are stored per Device in the config as package plus display name.
+
+### Notification Mirroring
+
+- A per-Device switch, off by default: "Show Notifications on Mac".
+- While the Device is Connected and the switch is on, one long-running `adb logcat -b events -v raw -T 1 notification_enqueue:I *:S` stream is read line by line. No polling: each line is the Device announcing a notification. The stream is restarted when the Device reconnects and stopped when it disconnects or the switch goes off.
+- Each line gives the package, id and flags. Ongoing notifications (flag 0x2) and group summaries (flag 0x200) are ignored. After a 400 ms pause to coalesce bursts, one `dumpsys notification --noredact` is read to get the matching record's title, text and importance; importance below 3 is ignored.
+- The Mac notification's title is "<App name> · <Device>", subtitle the notification's title, body its text. The same key with the same text is not shown twice. Clicking it opens that app in an App Window.
+- Notification contents are never logged, written to disk or included in `--dump-state`.
+
+### Keyboard and mouse only
+
+- Device submenu "Use Mac Keyboard & Mouse" starts `scrcpy --otg` for a Device connected by USB (disabled with a hint otherwise). It needs no Mirroring and is tracked like a session so it can be stopped.
+
+## Not scheduled
+
+QR pairing, logcat in Terminal, battery level in the menu, crop, remembering window positions, background recording with a time limit.
 
 ## Checking work without clicking the menu
 
