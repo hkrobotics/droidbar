@@ -42,3 +42,10 @@ import Testing
     #expect(MediaMode.output.options.contains("--audio-source=output"))
     #expect(MediaMode.mic.options.contains("--no-window"))
 }
+
+@Test func cameraModes() {
+    #expect(MediaMode.front.options.contains("--camera-facing=front"))
+    #expect(MediaMode.torch.options.contains("--camera-torch"))
+    #expect(MediaMode.zoom.options.contains("--camera-zoom=2"))
+    #expect(RecordingPath.recordedFile(in: MediaMode.cameraRecord.options) != nil)
+}

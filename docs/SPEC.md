@@ -221,3 +221,7 @@ A per-Device switch replaces the Everyday frame cap on the next start. Missing v
 ### Sound
 
 Choose Listen for duplicate playback, Move Sound to Mac for output capture or Phone Microphone. Each occupies the Mirroring slot without a window. mirror device <id> <seconds> --mode listen|output|mic uses the same path.
+
+### Camera
+
+Use --mode front, back, torch, zoom or cameraRecord. Torch and 2× zoom start on the back camera. MOD+T and MOD+Shift+T control the torch, MOD+Up and MOD+Down zoom. Record Camera saves silent back camera video in the recordings folder.

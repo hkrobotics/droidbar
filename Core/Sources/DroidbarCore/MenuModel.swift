@@ -287,6 +287,10 @@ public enum MenuBuilder {
             rows.append(.item(MenuItemModel("Mirror With", icon: MenuIcon("rectangle.stack"),
                                             enabled: scrcpy && adb && !mirroring, children: profileRows)))
             rows.append(openAppItem(device, snapshot: snapshot))
+            let cameras: [MenuEntry] = [MediaMode.front, .back, .torch, .zoom, .cameraRecord].map { mode in
+                .item(MenuItemModel(mode.title, icon: MenuIcon(mode == .cameraRecord ? "record.circle" : "camera"), action: .media(id, mode)))
+            }
+            rows.append(.item(MenuItemModel("Camera", icon: MenuIcon("camera"), enabled: connected && scrcpy && adb && !mirroring, children: cameras)))
             let sound: [MenuEntry] = [MediaMode.listen, .output, .mic].map { mode in
                 .item(MenuItemModel(mode.title, icon: MenuIcon(mode == .mic ? "mic" : "speaker.wave.2"), action: .media(id, mode)))
             }
