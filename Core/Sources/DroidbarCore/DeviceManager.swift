@@ -932,6 +932,7 @@ public actor DeviceManager {
             row.effective = device.overrides.effective(for: config.defaultProfile(for: device))
             row.notifications = device.notifications
             row.battery = batteries[device.id]
+            row.mutedPackages = device.mutedPackages
             row.notificationsStreaming = notificationStreams[device.id] != nil
             row.pinnedApps = device.pinnedApps
             row.recentApps = device.recentAppsToShow

@@ -1,4 +1,5 @@
 
+import Foundation
 import Testing
 @testable import DroidbarCore
 
@@ -23,4 +24,10 @@ import Testing
     c _adb-tls-connect._tcp other:43212
     """
     #expect(AdbParser.wirelessPorts(listing, host: "desk") == [43210])
+}
+
+@Test func migratemutedPackages() throws {
+    let device = try JSONDecoder().decode(DeviceConfig.self, from: Data(#"{"nickname":"Desk","serial":"fixture"}"#.utf8))
+    #expect(device.nickname == "Desk")
+    #expect(device.mutedPackages == [])
 }

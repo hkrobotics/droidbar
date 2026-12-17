@@ -17,7 +17,13 @@ struct NotificationStream {
 /// title and text. Contents are never logged, saved or put in a Snapshot.
 extension DeviceManager {
     /// How long to wait after an event before reading `dumpsys`, so a burst costs one read.
-    static let notificationCoalesceDelay: Duration = .milliseconds(400)
+    static let notificationCoalesceDelay: Duration = .seconds(2)
+
+    public func mute(_ id: DeviceID, packages: String) {
+        let names = packages.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
+        change(id) { $0.mutedPackages = names }
+        publish()
+    }
 
     public func toggleNotifications(_ id: DeviceID) {
         change(id) { $0.notifications.toggle() }
@@ -94,12 +100,16 @@ extension DeviceManager {
     }
 
     func notificationLine(_ id: DeviceID, _ line: String) async {
-        guard let event = NotificationEnqueue.parse(line), event.isShowable else { return }
+        guard let event = NotificationEnqueue.parse(line), event.isShowable, !Task.isCancelled,
+              configManager.config.device(id)?.mutedPackages.contains(event.package) != true else { return }
         let first = pendingNotifications[id, default: []].isEmpty
         pendingNotifications[id, default: []].append(event)
-        guard first else { return }
-        try? await Task.sleep(for: Self.notificationCoalesceDelay)
-        await flushNotifications(id)
+        guard first, let identity = notificationStreams[id]?.identity else { return }
+        Task {
+            try? await Task.sleep(for: Self.notificationCoalesceDelay)
+            guard notificationStreams[id]?.identity == identity else { return }
+            await flushNotifications(id)
+        }
     }
 
     private func flushNotifications(_ id: DeviceID) async {
@@ -110,6 +120,7 @@ extension DeviceManager {
             log.error("dumpsys notification failed with \(result.exitCode)")
             return
         }
+        guard notificationStreams[id]?.adbSerial == serial else { return }
         let records = NotificationRecord.parse(result.stdout)
         let deviceName = displayName(of: appTarget(id))
         // The last event per key wins: an app that posts and updates at once is shown once.
@@ -121,7 +132,7 @@ extension DeviceManager {
         }
         var shown = 0
         for key in order {
-            guard let event = latest[key],
+            guard let event = latest[key], configManager.config.device(id)?.mutedPackages.contains(event.package) != true,
                   let notification = MirroredNotification.make(event: event, record: NotificationRecord.match(event, in: records),
                                                                  deviceID: id, deviceName: deviceName,
                                                                  appName: appName(for: event.package, on: id)),

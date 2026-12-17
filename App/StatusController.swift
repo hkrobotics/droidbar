@@ -214,6 +214,11 @@ final class StatusController {
             guard let device = snapshot.devices.first(where: { $0.id == id }) else { return }
             allAppsWindow.show(device)
         case let .focusAppWindow(pid): bringToFront(pid: pid)
+        case let .mute(id):
+            let initial = snapshot.devices.first { $0.id == id }?.mutedPackages.joined(separator: ", ") ?? ""
+            if let names = prompt(title: "Mute Notifications from Apps", message: "Enter package names separated by commas. Clear to mirror all apps.", placeholder: "com.example.app", initial: initial, button: "Save") {
+                Task { await manager.mute(id, packages: names) }
+            }
         case let .toggleNotifications(id):
             // Ask for permission when it is switched on, so the prompt explains itself.
             if snapshot.devices.first(where: { $0.id == id })?.notifications == false { notifier.requestPermission() }

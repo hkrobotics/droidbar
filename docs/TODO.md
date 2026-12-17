@@ -27,7 +27,6 @@ Listen and Camera exist only as Profiles under "Mirror With". These put them one
 
 In priority order. Measured on 0.2.0 with one Everyday Mirroring window and Notification Mirroring on: Droidbar itself is idle on the Mac (0% CPU); the cost is on the Device (scrcpy's server at about 20% of one core) and on the network.
 
-- [ ] **Fewer notification lookups.** (a) A per-Device list of apps to mirror or mute: the `notification_enqueue` line names the package before any `dumpsys` read, so a muted app costs nothing. (b) At most one `dumpsys` read about every 2 s, instead of one per 400 ms burst (each read is about 740 KB).
 - [ ] **Pause Notification Mirroring while the Mac is locked or asleep**, and restart the stream on unlock.
 - [ ] **30 fps for Everyday, as a switch** and not a new default, to cut the Device's encoding work.
 

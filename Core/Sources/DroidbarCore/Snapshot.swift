@@ -63,6 +63,7 @@ public struct DeviceRow: Codable, Sendable, Equatable, Identifiable {
     public var effective = EffectiveSwitches(options: [])
     /// Notification Mirroring is switched on.
     public var battery: Battery?
+    public var mutedPackages: [String] = []
     public var notifications = false
     /// A `notification_enqueue` stream is running for it.
     public var notificationsStreaming = false

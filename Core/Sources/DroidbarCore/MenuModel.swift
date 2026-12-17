@@ -53,6 +53,7 @@ public enum MenuAction: Hashable, Sendable {
     case showAllApps(DeviceID)
     /// Brings an open App Window to the front.
     case focusAppWindow(pid: Int32)
+    case mute(DeviceID)
     case toggleNotifications(DeviceID)
     case useKeyboardAndMouse(DeviceID)
     case stopKeyboardAndMouse(DeviceID)
@@ -321,6 +322,7 @@ public enum MenuBuilder {
 
             rows.append(.header("Notifications"))
             rows.append(notificationsItem(device, snapshot: snapshot))
+            rows.append(.item(MenuItemModel("Mute Notifications from Apps…", icon: MenuIcon("bell.slash"), action: .mute(id))))
         }
 
         rows.append(.header("Connection"))

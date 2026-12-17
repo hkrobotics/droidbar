@@ -41,6 +41,9 @@ enum RunAction {
             print(battery.label)
             return 0
         case "connect": await manager.connect(target)
+        case "mute":
+            guard rest.count == 3 else { return fail(usage) }
+            await manager.mute(target, packages: rest[2])
         case "boot-simulator": await manager.simulatorAction(target, .boot)
         case "shutdown-simulator": await manager.simulatorAction(target, .shutDown)
         case "start-emulator": await manager.startEmulator(target)

@@ -205,3 +205,7 @@ Read dumpsys battery on refresh. Show percent and charging on the Device row. No
 ### Wireless debugging discovery
 
 After the Pinned Port probe, try adb mdns services entries for the same IP and connect service only. Fall back to the existing Scan with its 60-second back-off. connect <id> uses the manual path.
+
+### Notification filters
+
+Mute a comma-separated list of packages per Device before scheduling any read. Older configs decode to an empty list. Batch events for two seconds without blocking logcat. mute <id> <packages> replaces the list.
