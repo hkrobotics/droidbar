@@ -11,6 +11,12 @@ public enum ManagerEvent: Sendable, Equatable {
     case sessionStarted(name: String, pid: Int32, attempt: Int)
     /// A scrcpy session ended, with what the restart rule decided.
     case sessionEnded(name: String, pid: Int32, status: Int32?, decision: MirrorRestartPolicy.Decision)
+    /// Mirroring failed as soon as it started (the Profile cannot work on this Device); not restarted.
+    case mirroringFailed(name: String, detail: String)
+    /// A notification from a Device with Notification Mirroring on, to show on this Mac.
+    case notification(MirroredNotification)
+    /// An App Window's scrcpy exited.
+    case appWindowClosed(title: String, pid: Int32, status: Int32?)
 }
 
 /// The config file as the Settings window shows it.
@@ -24,7 +30,7 @@ public struct ConfigState: Sendable, Equatable {
 // MARK: Emulator sessions
 
 extension DeviceManager {
-    /// Mirrors a running emulator with the Balanced Profile (or the named one).
+    /// Mirrors a running emulator with the Everyday Profile (or the named one).
     public func mirrorEmulator(_ avd: String, profile: String? = nil) {
         pendingRestarts[.emulator(avd)] = nil
         message = nil
@@ -32,7 +38,7 @@ extension DeviceManager {
         publish()
     }
 
-    /// Records a running emulator with the Balanced Profile into the recordings folder.
+    /// Records a running emulator with the Everyday Profile into the recordings folder.
     public func recordEmulator(_ avd: String) {
         pendingRestarts[.emulator(avd)] = nil
         message = nil
@@ -52,7 +58,7 @@ extension DeviceManager {
             return false
         }
         let config = configManager.config
-        guard let profile = profileName.flatMap(config.profile(named:)) ?? config.profile(named: Profile.balancedName) ?? config.profiles.first
+        guard let profile = profileName.flatMap(config.profile(named:)) ?? config.everydayProfile
         else {
             message = "No Profiles in the config file"
             return false

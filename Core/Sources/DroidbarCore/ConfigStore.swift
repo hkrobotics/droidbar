@@ -119,8 +119,21 @@ public final class ConfigManager {
     public func reload() -> Config {
         switch file.read() {
         case let .loaded(config):
-            self.config = config
             problem = nil
+            guard config.needsMigration else {
+                self.config = config
+                break
+            }
+            // Once per file: the saved result has `configVersion` 2, so it is not migrated again.
+            // `--dump-state` migrates in memory only and never writes.
+            self.config = config.migrated()
+            if mode == .readWrite {
+                do {
+                    try file.write(self.config)
+                } catch {
+                    problem = "Could not save \(file.url.path): \(error.localizedDescription)"
+                }
+            }
         case .missing:
             config = Config()
             problem = nil

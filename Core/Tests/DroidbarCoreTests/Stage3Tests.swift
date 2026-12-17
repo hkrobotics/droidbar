@@ -12,7 +12,7 @@ struct MirrorRestartTests {
 
     @Test(arguments: [Int32(1), 2, 128 + SIGSEGV, 128 + SIGABRT])
     func `a failure restarts`(status: Int32) {
-        #expect(policy.decide(exitStatus: status, stoppedByUser: false, isRecording: false, previousAttempts: 0, ranFor: .seconds(2))
+        #expect(policy.decide(exitStatus: status, stoppedByUser: false, isRecording: false, previousAttempts: 0, ranFor: .seconds(5))
             == .restart(attempt: 1, delay: .seconds(1)))
     }
 
@@ -62,7 +62,7 @@ struct RecordingTests {
     }
 
     @Test func `recording arguments replace a Profile's own record option`() {
-        let profile = Profile.defaults.first { $0.name == "Record" }!
+        let profile = Profile(name: "Record", options: ["--max-size=1080", "--record={recordings}/{name}-{timestamp}.mp4"])
         let context = ScrcpyArguments.Context(nickname: "Pixel", adbSerial: "emulator-5554", recordingsFolder: "/r",
                                               date: date, homeDirectory: "/h")
         let args = ScrcpyArguments.buildRecording(profile: profile, overrides: MirrorOverrides(), context: context, path: "/r/x.mp4")
@@ -171,26 +171,26 @@ struct ProfileEditingTests {
     }
 
     @Test func `rename follows Devices that use the Profile`() throws {
-        var config = Config(devices: [DeviceConfig(serial: "A", profile: "Sharp"), DeviceConfig(serial: "B", profile: "Light")])
-        try config.renameProfile("Sharp", to: "Crisp")
-        #expect(config.profile(named: "Crisp") != nil)
-        #expect(config.profile(named: "Sharp") == nil)
-        #expect(config.device("A")?.profile == "Crisp")
-        #expect(config.device("B")?.profile == "Light")
-        #expect(throws: ConfigEditError.duplicateProfile("Light")) { try config.renameProfile("Crisp", to: "Light") }
+        var config = Config(devices: [DeviceConfig(serial: "A", profile: "Crisp"), DeviceConfig(serial: "B", profile: "Desk")])
+        try config.renameProfile("Crisp", to: "Sharp")
+        #expect(config.profile(named: "Sharp") != nil)
+        #expect(config.profile(named: "Crisp") == nil)
+        #expect(config.device("A")?.profile == "Sharp")
+        #expect(config.device("B")?.profile == "Desk")
+        #expect(throws: ConfigEditError.duplicateProfile("Desk")) { try config.renameProfile("Sharp", to: "Desk") }
         #expect(throws: ConfigEditError.noSuchProfile("Nope")) { try config.renameProfile("Nope", to: "X") }
     }
 
     @Test func `delete falls back to the Kind default`() throws {
         var config = Config(devices: [
-            DeviceConfig(serial: "P", profile: "Sharp"),
-            DeviceConfig(serial: "T", kind: .tv, profile: "Sharp"),
+            DeviceConfig(serial: "P", profile: "Crisp"),
+            DeviceConfig(serial: "T", kind: .tv, profile: "Crisp"),
             DeviceConfig(serial: "L", profile: "Light"),
         ])
-        try config.deleteProfile("Sharp")
-        #expect(config.profile(named: "Sharp") == nil)
+        try config.deleteProfile("Crisp")
+        #expect(config.profile(named: "Crisp") == nil)
         #expect(config.device("P")?.profile == nil)
-        #expect(config.defaultProfile(for: config.device("P")!)?.name == "Balanced")
+        #expect(config.defaultProfile(for: config.device("P")!)?.name == "Everyday")
         #expect(config.defaultProfile(for: config.device("T")!)?.name == "TV")
         #expect(config.device("L")?.profile == "Light")
     }
@@ -269,7 +269,7 @@ struct Stage3MenuTests {
         var row = ApkInstallTests().device("A", .connected, serial: "USB1")
         var snapshot = ApkInstallTests().snapshot(devices: [row])
         snapshot.tools = [ToolStatus(tool: .adb, path: "/x/adb", installHint: ""), ToolStatus(tool: .scrcpy, path: "/x/scrcpy", installHint: "")]
-        snapshot.profiles = ["Balanced"]
+        snapshot.profiles = [ProfileSummary(name: "Everyday")]
         let before = MenuBuilder.build(snapshot)
         row.status = .mirroring
         row.isRecording = true

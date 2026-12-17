@@ -46,6 +46,16 @@ public enum MenuAction: Hashable, Sendable {
     case stopRecording(AndroidTarget)
     case mirrorEmulator(String)
     case stopEmulatorMirroring(String)
+    // Stage 5
+    /// Opens an app in an App Window; a nil package opens a Desktop.
+    case openApp(DeviceID, package: String?)
+    /// Opens the All Apps window for the Device.
+    case showAllApps(DeviceID)
+    /// Brings an open App Window to the front.
+    case focusAppWindow(pid: Int32)
+    case toggleNotifications(DeviceID)
+    case useKeyboardAndMouse(DeviceID)
+    case stopKeyboardAndMouse(DeviceID)
 }
 
 /// An SF Symbol shown before a menu row's title, with a meaning-carrying tint.
@@ -252,22 +262,27 @@ public enum MenuBuilder {
                                                 icon: MenuIcon("rectangle.on.rectangle"), action: .primary(id),
                                                 enabled: scrcpy && adb && !mirroring && device.status != .connecting)))
             }
-            let profileRows: [MenuEntry] = snapshot.profiles.map { name in
-                .item(MenuItemModel(name, action: .mirror(id, profile: name), checked: name == device.defaultProfile,
+            let profileRows: [MenuEntry] = snapshot.profiles.map { profile in
+                .item(MenuItemModel(profile.name, subtitle: profile.description, icon: profile.icon.map { MenuIcon($0) },
+                                    action: .mirror(id, profile: profile.name), checked: profile.name == device.defaultProfile,
                                     enabled: scrcpy && adb))
             }
             rows.append(.item(MenuItemModel("Mirror With", icon: MenuIcon("rectangle.stack"),
                                             enabled: scrcpy && adb && !mirroring, children: profileRows)))
+            rows.append(openAppItem(device, snapshot: snapshot))
             rows.append(recordItem(.device(id), recording: device.isRecording, stopping: device.isStopping,
                                    canStart: scrcpy && adb && !mirroring && device.status != .connecting))
         }
         rows.append(.item(MenuItemModel("Screenshot to Clipboard", icon: MenuIcon("camera"),
                                         action: .screenshot(.device(id)), enabled: adb && connected)))
+        if device.isRemembered { rows.append(keyboardAndMouseItem(device, snapshot: snapshot)) }
 
         if device.isRemembered {
             rows.append(.header("Mirroring Options"))
-            let defaultRows: [MenuEntry] = snapshot.profiles.map { name in
-                .item(MenuItemModel(name, action: .setDefaultProfile(id, profile: name), checked: name == device.defaultProfile))
+            let defaultRows: [MenuEntry] = snapshot.profiles.map { profile in
+                .item(MenuItemModel(profile.name, subtitle: profile.description, icon: profile.icon.map { MenuIcon($0) },
+                                    action: .setDefaultProfile(id, profile: profile.name),
+                                    checked: profile.name == device.defaultProfile))
             }
             rows.append(.item(MenuItemModel("Default Profile", detail: device.defaultProfile,
                                             icon: MenuIcon("star"), children: defaultRows)))
@@ -278,14 +293,20 @@ public enum MenuBuilder {
             }
             rows.append(.item(MenuItemModel("Resolution", detail: o.maxSize.map { "\($0)p" } ?? "Profile",
                                             icon: MenuIcon("arrow.up.left.and.arrow.down.right"), children: sizeRows)))
-            rows.append(.item(MenuItemModel("Audio", icon: MenuIcon("speaker.wave.2"),
-                                            action: .toggleAudio(id), checked: o.audio)))
-            rows.append(.item(MenuItemModel("Always on Top", icon: MenuIcon("pin"),
-                                            action: .toggleAlwaysOnTop(id), checked: o.alwaysOnTop)))
-            rows.append(.item(MenuItemModel("Turn Device Screen Off", icon: MenuIcon("moon"),
-                                            action: .toggleScreenOff(id), checked: o.screenOff)))
-            rows.append(.item(MenuItemModel("Keep Device Awake", icon: MenuIcon("sun.max"),
-                                            action: .toggleStayAwake(id), checked: o.stayAwake)))
+            // Checked as Mirroring would run: the default Profile, then this Device's override.
+            let e = device.effective
+            func note(_ which: MirrorOverrides.Switch) -> String? { o[which] == nil ? nil : "Changed for this Device" }
+            rows.append(.item(MenuItemModel("Audio", subtitle: note(.audio), icon: MenuIcon("speaker.wave.2"),
+                                            action: .toggleAudio(id), checked: e.audio)))
+            rows.append(.item(MenuItemModel("Always on Top", subtitle: note(.alwaysOnTop), icon: MenuIcon("pin"),
+                                            action: .toggleAlwaysOnTop(id), checked: e.alwaysOnTop)))
+            rows.append(.item(MenuItemModel("Turn Device Screen Off", subtitle: note(.screenOff), icon: MenuIcon("moon"),
+                                            action: .toggleScreenOff(id), checked: e.screenOff)))
+            rows.append(.item(MenuItemModel("Keep Device Awake", subtitle: note(.stayAwake), icon: MenuIcon("sun.max"),
+                                            action: .toggleStayAwake(id), checked: e.stayAwake)))
+
+            rows.append(.header("Notifications"))
+            rows.append(notificationsItem(device, snapshot: snapshot))
         }
 
         rows.append(.header("Connection"))
@@ -318,6 +339,67 @@ public enum MenuBuilder {
         rows.append(.item(MenuItemModel("Rename…", icon: MenuIcon("pencil"), action: .rename(id))))
         rows.append(.item(MenuItemModel("Forget…", icon: MenuIcon("trash"), action: .forget(id))))
         return rows
+    }
+
+    /// "Open App ▸": open App Windows (checked; clicking brings one forward), pinned apps, up to 5
+    /// recent ones, then "All Apps…" and "New Desktop".
+    static func openAppItem(_ device: DeviceRow, snapshot: Snapshot) -> MenuEntry {
+        let id = device.id
+        let usable = snapshot.has(.adb) && snapshot.has(.scrcpy) && device.status != .connecting
+        let open = snapshot.appWindows(for: id)
+        var children: [MenuEntry] = open.map { window in
+            .item(MenuItemModel(window.isClosing ? "Closing \(window.title)…" : window.title,
+                                icon: MenuIcon(window.package == nil ? "macwindow" : "app"),
+                                action: .focusAppWindow(pid: window.pid), checked: true, enabled: !window.isClosing))
+        }
+        if !open.isEmpty { children.append(.separator) }
+        let pinned: [MenuEntry] = device.pinnedApps.map { app in
+            .item(MenuItemModel(app.name, icon: MenuIcon("star.fill"), action: .openApp(id, package: app.package), enabled: usable))
+        }
+        let recent: [MenuEntry] = device.recentApps.map { app in
+            .item(MenuItemModel(app.name, icon: MenuIcon("clock"), action: .openApp(id, package: app.package), enabled: usable))
+        }
+        children += pinned + recent
+        if !pinned.isEmpty || !recent.isEmpty { children.append(.separator) }
+        children.append(.item(MenuItemModel("All Apps…", icon: MenuIcon("square.grid.2x2"), action: .showAllApps(id),
+                                            enabled: usable)))
+        children.append(.item(MenuItemModel("New Desktop", subtitle: "An empty screen to open apps on",
+                                            icon: MenuIcon("macwindow.badge.plus"), action: .openApp(id, package: nil),
+                                            enabled: usable)))
+        return .item(MenuItemModel("Open App", detail: open.isEmpty ? nil : "\(open.count)", icon: MenuIcon("square.on.square"),
+                                   enabled: usable, children: children))
+    }
+
+    /// "Use Mac Keyboard & Mouse" or, while it runs, "Stop Keyboard & Mouse". Needs USB.
+    static func keyboardAndMouseItem(_ device: DeviceRow, snapshot: Snapshot) -> MenuEntry {
+        let id = device.id
+        switch device.keyboardAndMouse {
+        case .running?:
+            return .item(MenuItemModel("Stop Keyboard & Mouse", icon: MenuIcon("keyboard.fill", .blue),
+                                       action: .stopKeyboardAndMouse(id)))
+        case .stopping?:
+            return .item(MenuItemModel("Stopping Keyboard & Mouse…", icon: MenuIcon("keyboard", .dim), enabled: false))
+        case nil:
+            let usb = device.status.isConnected && device.route == .usb
+            return .item(MenuItemModel("Use Mac Keyboard & Mouse", subtitle: usb ? nil : "Connect by USB to use this",
+                                       icon: MenuIcon("keyboard"), action: .useKeyboardAndMouse(id),
+                                       enabled: usb && snapshot.has(.scrcpy)))
+        }
+    }
+
+    /// "Show Notifications on Mac", with a hint when macOS does not allow Droidbar's notifications.
+    static func notificationsItem(_ device: DeviceRow, snapshot: Snapshot) -> MenuEntry {
+        let subtitle: String? = if device.notifications && snapshot.macNotificationsDenied {
+            "Allow Droidbar in System Settings › Notifications"
+        } else if device.notifications && !device.status.isConnected {
+            "Starts when the Device is connected"
+        } else {
+            nil
+        }
+        return .item(MenuItemModel("Show Notifications on Mac", subtitle: subtitle,
+                                   icon: MenuIcon(device.notifications && snapshot.macNotificationsDenied ? "bell.slash" : "bell"),
+                                   action: .toggleNotifications(device.id), checked: device.notifications,
+                                   enabled: snapshot.has(.adb)))
     }
 
     /// "Record" or, while recording, "Stop Recording". One row either way, so the menu keeps its shape.

@@ -171,7 +171,7 @@ struct Stage2MenuTests {
                          tools: [ToolStatus(tool: .adb, path: "/x/adb", installHint: ""),
                                  ToolStatus(tool: .scrcpy, path: "/x/scrcpy", installHint: ""),
                                  ToolStatus(tool: .emulator, path: emulator ? "/x/emulator" : nil, installHint: Tool.emulator.installHint)],
-                         devices: [], profiles: ["Balanced"], activity: nil, message: nil)
+                         devices: [], profiles: [ProfileSummary(name: "Everyday")], activity: nil, message: nil)
         s.emulators = [EmulatorRow(name: "Medium_Phone", status: .running, adbSerial: "emulator-5554")]
         s.simulatorsAvailable = simulators
         if simulators == true { s.simulators = SimctlParser.parse(SimctlTests.fixture) ?? [] }
@@ -190,7 +190,7 @@ struct Stage2MenuTests {
     func device(_ status: DeviceStatus) -> DeviceRow {
         DeviceRow(id: "S", name: "Phone", serial: "S", kind: .phone, kindOverridden: false, status: status, route: .usb,
                   adbSerial: "S", address: "10.0.0.2", isRemembered: true, isPending: false, autoConnect: true,
-                  pinnedPort: false, defaultProfile: "Balanced", overrides: MirrorOverrides(), lastUsed: nil, mirroringPID: nil)
+                  pinnedPort: false, defaultProfile: "Everyday", overrides: MirrorOverrides(), lastUsed: nil, mirroringPID: nil)
     }
 
     @Test func `the Virtual Devices section follows the spec layout`() throws {

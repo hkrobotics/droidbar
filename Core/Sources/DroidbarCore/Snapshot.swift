@@ -58,10 +58,64 @@ public struct DeviceRow: Codable, Sendable, Equatable, Identifiable {
     public var isStopping = false
     /// The shared and own Port Reverses, and any other active ones.
     public var portReverses: [PortReverseRow] = []
+    /// Audio, Always on Top, screen off and stay awake as Mirroring would use them: the default
+    /// Profile's options with the overrides applied.
+    public var effective = EffectiveSwitches(options: [])
+    /// Notification Mirroring is switched on.
+    public var notifications = false
+    /// A `notification_enqueue` stream is running for it.
+    public var notificationsStreaming = false
+    public var pinnedApps: [AppRef] = []
+    /// Recently opened apps that are not pinned, at most 5.
+    public var recentApps: [AppRef] = []
+    /// "Use Mac Keyboard & Mouse" (`scrcpy --otg`), when running.
+    public var keyboardAndMouse: KeyboardAndMouseState?
 
     public var statusText: String {
         if status == .connected, let route { return "Connected (\(route.label))" }
         return status.label
+    }
+}
+
+public enum KeyboardAndMouseState: String, Codable, Sendable {
+    case running
+    /// Stop was chosen and scrcpy has not exited yet.
+    case stopping
+}
+
+/// A Profile as the menu shows it.
+public struct ProfileSummary: Codable, Sendable, Equatable {
+    public var name: String
+    public var description: String?
+    public var icon: String?
+
+    public init(name: String, description: String? = nil, icon: String? = nil) {
+        self.name = name
+        self.description = description
+        self.icon = icon
+    }
+
+    public init(_ profile: Profile) {
+        self.init(name: profile.name, description: profile.description, icon: profile.icon)
+    }
+}
+
+/// An open App Window.
+public struct AppWindowRow: Codable, Sendable, Equatable {
+    public var pid: Int32
+    public var deviceID: DeviceID
+    /// Nil for a Desktop.
+    public var package: String?
+    public var title: String
+    /// Close was chosen and scrcpy has not exited yet.
+    public var isClosing: Bool
+
+    public init(pid: Int32, deviceID: DeviceID, package: String?, title: String, isClosing: Bool = false) {
+        self.pid = pid
+        self.deviceID = deviceID
+        self.package = package
+        self.title = title
+        self.isClosing = isClosing
     }
 }
 
@@ -78,7 +132,7 @@ public struct Snapshot: Codable, Sendable, Equatable {
     public var configProblem: String?
     public var tools: [ToolStatus]
     public var devices: [DeviceRow]
-    public var profiles: [String]
+    public var profiles: [ProfileSummary]
     /// A long action in progress, like a network Scan.
     public var activity: String?
     /// The last thing that went wrong, shown until the next action.
@@ -92,9 +146,20 @@ public struct Snapshot: Codable, Sendable, Equatable {
     /// The shared Port Reverse list.
     public var sharedPortReverses: [Int] = []
     public var customCommands: [CustomCommand] = []
+    /// Open App Windows, oldest first.
+    public var appWindows: [AppWindowRow] = []
+    /// Set by the app, not the manager: macOS does not allow Droidbar's notifications, so
+    /// Notification Mirroring cannot show anything.
+    public var macNotificationsDenied = false
 
     public var anyConnected: Bool { devices.contains { $0.status.isConnected } }
-    public var anyMirroring: Bool { devices.contains { $0.status == .mirroring } || emulators.contains(where: \.isMirroring) }
+    /// Mirroring, or an App Window open: what the menu-bar icon shows as Mirroring.
+    public var anyMirroring: Bool {
+        devices.contains { $0.status == .mirroring } || emulators.contains(where: \.isMirroring) || !appWindows.isEmpty
+    }
+
+    public func appWindows(for id: DeviceID) -> [AppWindowRow] { appWindows.filter { $0.deviceID == id } }
+    public var profileNames: [String] { profiles.map(\.name) }
 
     public func tool(_ tool: Tool) -> ToolStatus? { tools.first { $0.tool == tool } }
     public func has(_ tool: Tool) -> Bool { self.tool(tool)?.path != nil }

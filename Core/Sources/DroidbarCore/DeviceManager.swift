@@ -15,6 +15,10 @@ public actor DeviceManager {
         public var allowsChanges: Bool
         /// The starting height of a Mirroring window, in pixels.
         public var mirrorWindowHeight: @Sendable () -> Int? = { MirrorWindow.defaultHeight() }
+        /// The starting size of an App Window's virtual screen and window, in pixels.
+        public var appWindowSize: @Sendable () -> AppWindow.Size? = { AppWindow.defaultSize() }
+        /// What Notification Mirroring reads: a stream of `logcat` lines, and one `dumpsys`.
+        public var lineStream: @Sendable (URL, [String]) throws -> LineStream = { try LineStream($0, arguments: $1) }
 
         public init(runner: any CommandRunning = ProcessRunner(), scanner: PortScanner = PortScanner(),
                     resolver: ToolResolver = ToolResolver(), logDirectory: URL? = nil, allowsChanges: Bool = true) {
@@ -38,6 +42,10 @@ public actor DeviceManager {
         var restartAttempt = 0
         /// Stop Mirroring was chosen: its exit never restarts it.
         var stopRequested = false
+        /// Where scrcpy's output goes, and how long that file was when this session started, so its
+        /// own part can be read for a failure reason.
+        var logFile: URL?
+        var logOffset: UInt64 = 0
     }
 
     let env: Environment
@@ -86,6 +94,19 @@ public actor DeviceManager {
     // Port Reverses (stage 2)
     /// `adb reverse --list` per adb transport name, read on each refresh.
     var activeReverses: [String: [ReverseRule]] = [:]
+
+    // App Windows, keyboard and mouse, Notification Mirroring (stage 5)
+    /// Open App Windows by scrcpy pid. Several per Device, apart from `sessions`.
+    var appWindows: [Int32: AppWindowSession] = [:]
+    /// `--list-apps` results per Device, kept for the session.
+    var appLists: [DeviceID: [AndroidApp]] = [:]
+    /// `scrcpy --otg` processes by Device, with whether Stop was chosen.
+    var otgSessions: [DeviceID: OtgSession] = [:]
+    /// The running `notification_enqueue` streams by Device.
+    var notificationStreams: [DeviceID: NotificationStream] = [:]
+    /// Events waiting for the 400 ms pause before `dumpsys notification` is read, by Device.
+    var pendingNotifications: [DeviceID: [NotificationEnqueue]] = [:]
+    var shownNotifications = NotificationDeduplicator()
 
     public init(configFile: ConfigFile, environment: Environment = Environment(),
                 restartPolicy: MirrorRestartPolicy = MirrorRestartPolicy()) {
@@ -192,6 +213,7 @@ public actor DeviceManager {
         }
         // Reads active reverses everywhere; applies missing ones only when changes are allowed.
         await syncPortReverses(adb: adb)
+        syncNotificationStreams()
         publish()
     }
 
@@ -484,6 +506,10 @@ public actor DeviceManager {
                 recording: Bool, restartAttempt: Int) -> Bool {
         guard sessions[target] == nil, let adb = tools.url(.adb), let scrcpy = tools.url(.scrcpy) else { return false }
         let config = configManager.config
+        // A recording needs the screen: a Profile without one (Listen, Camera) records with Everyday.
+        let profile = recording && !profile.showsScreen
+            ? config.profiles.first { $0.name == Profile.everydayName && $0.showsScreen } ?? config.profiles.first(where: \.showsScreen) ?? profile
+            : profile
         let context = ScrcpyArguments.Context(nickname: name, adbSerial: adbSerial, recordingsFolder: config.recordingsFolder,
                                               windowHeight: env.mirrorWindowHeight())
         let args = recording
@@ -499,23 +525,50 @@ public actor DeviceManager {
                 return false
             }
         }
-        var environment = ProcessInfo.processInfo.environment
-        environment["ADB"] = adb.path
-        let logFile = env.logDirectory.map { dir -> URL in
-            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-            return dir.appendingPathComponent("scrcpy-\(ScrcpyArguments.fileSafe(Self.logName(target))).log")
-        }
+        let logFile = scrcpyLogFile(Self.logName(target))
+        let logOffset = Self.fileSize(logFile)
         do {
-            let pid = try DetachedProcess.spawn(scrcpy, arguments: args, environment: environment, logFile: logFile)
+            let pid = try spawnScrcpy(scrcpy, adb: adb, arguments: args, logFile: logFile)
             log.info("scrcpy \(pid) started with \(args.joined(separator: " "), privacy: .private)")
             track(pid: pid, for: target, session: MirrorSession(pid: pid, adbSerial: adbSerial, profile: profile.name,
-                                                                recordingPath: recordingPath, restartAttempt: restartAttempt))
+                                                                recordingPath: recordingPath, restartAttempt: restartAttempt,
+                                                                logFile: logFile, logOffset: logOffset))
             eventHandler?(.sessionStarted(name: name, pid: pid, attempt: restartAttempt))
             return true
         } catch {
             message = "Could not start scrcpy: \(error)"
             return false
         }
+    }
+
+    /// `~/Library/Logs/Droidbar/scrcpy-<name>.log`, or nil when output is discarded.
+    func scrcpyLogFile(_ name: String) -> URL? {
+        env.logDirectory.map { dir -> URL in
+            try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
+            return dir.appendingPathComponent("scrcpy-\(ScrcpyArguments.fileSafe(name)).log")
+        }
+    }
+
+    /// Starts scrcpy detached, with `ADB` set, its output appended to `logFile`.
+    func spawnScrcpy(_ scrcpy: URL, adb: URL, arguments: [String], logFile: URL?) throws -> Int32 {
+        var environment = ProcessInfo.processInfo.environment
+        environment["ADB"] = adb.path
+        return try DetachedProcess.spawn(scrcpy, arguments: arguments, environment: environment, logFile: logFile)
+    }
+
+    static func fileSize(_ url: URL?) -> UInt64 {
+        guard let url, let size = try? FileManager.default.attributesOfItem(atPath: url.path)[.size] as? NSNumber else { return 0 }
+        return size.uint64Value
+    }
+
+    /// What scrcpy wrote to `url` after `offset`, at most the last 64 KB of it.
+    static func logTail(_ url: URL?, from offset: UInt64) -> String {
+        guard let url, let handle = try? FileHandle(forReadingFrom: url) else { return "" }
+        defer { try? handle.close() }
+        let end = (try? handle.seekToEnd()) ?? 0
+        let start = max(offset, end > 65536 ? end - 65536 : 0)
+        guard end > start, (try? handle.seek(toOffset: start)) != nil, let data = try? handle.readToEnd() else { return "" }
+        return String(decoding: data, as: UTF8.self)
     }
 
     static func logName(_ target: AndroidTarget) -> String {
@@ -555,9 +608,12 @@ public actor DeviceManager {
         publish()
     }
 
+    /// Ends every Mirroring session, App Window and keyboard-and-mouse session.
     public func stopAllMirroring() {
         pendingRestarts.removeAll()
         for target in sessions.keys { stop(target) }
+        for pid in appWindows.keys { closeAppWindow(pid) }
+        for id in otgSessions.keys { stopKeyboardAndMouse(id) }
         publish()
     }
 
@@ -619,23 +675,33 @@ public actor DeviceManager {
             log.notice("recording \(pid) ended with \(status ?? -1), \(size) bytes")
             eventHandler?(.recordingFinished(path: path, saved: size > 0, cleanExit: status == 0, name: name))
         }
+        let failed = MirrorRestartPolicy.isFailure(status) && !session.stopRequested
+        let logText = failed ? Self.logTail(session.logFile, from: session.logOffset) : ""
+        let reason = ScrcpyFailure.reason(fromLog: logText)
         let decision = restartPolicy.decide(exitStatus: status, stoppedByUser: session.stopRequested,
                                             isRecording: session.recordingPath != nil, previousAttempts: session.restartAttempt,
-                                            ranFor: ContinuousClock.now - session.startedAt)
+                                            ranFor: ContinuousClock.now - session.startedAt,
+                                            serverError: ScrcpyFailure.hasServerError(logText))
         eventHandler?(.sessionEnded(name: name, pid: pid, status: status, decision: decision))
-        if let status, status != 0 { log.notice("scrcpy \(pid) exited with \(status): \(String(describing: decision), privacy: .public)") }
+        if let status, status != 0 {
+            log.notice("scrcpy \(pid) exited with \(status): \(String(describing: decision), privacy: .public); \(reason ?? "no reason in log", privacy: .public)")
+        }
+        let because = reason.map { ": \($0)" } ?? " (\(status ?? -1))"
         switch decision {
+        case .failedToStart:
+            let profile = session.profile.map { "\($0) could not start on \(name)" } ?? "Mirroring \(name) could not start"
+            message = profile + (reason.map { ": \($0)" } ?? " (scrcpy exited with \(status ?? -1))")
+            publish()
+            eventHandler?(.mirroringFailed(name: name, detail: message ?? ""))
         case .stay:
-            if let status, MirrorRestartPolicy.isFailure(status), !session.stopRequested {
-                message = "Mirroring \(name) ended with an error (\(status))"
-            }
+            if failed { message = "Mirroring \(name) ended with an error" + because }
             publish()
         case .giveUp:
             message = "Mirroring \(name) failed again (\(status ?? -1)); gave up after \(restartPolicy.maxAttempts) restarts"
             publish()
             eventHandler?(.mirroringGaveUp(name: name, detail: message ?? ""))
         case let .restart(attempt, delay):
-            message = "Mirroring \(name) ended with an error (\(status ?? -1)); restarting (\(attempt) of \(restartPolicy.maxAttempts))"
+            message = "Mirroring \(name) ended with an error\(because); restarting (\(attempt) of \(restartPolicy.maxAttempts))"
             pendingRestarts[target] = attempt
             publish()
             try? await Task.sleep(for: delay)
@@ -709,10 +775,22 @@ public actor DeviceManager {
 
     public func setDefaultProfile(_ id: DeviceID, _ profile: String) { change(id) { $0.profile = profile } }
     public func setMaxSize(_ id: DeviceID, _ size: Int?) { change(id) { $0.overrides.maxSize = size } }
-    public func toggleAudio(_ id: DeviceID) { change(id) { $0.overrides.audio.toggle() } }
-    public func toggleAlwaysOnTop(_ id: DeviceID) { change(id) { $0.overrides.alwaysOnTop.toggle() } }
-    public func toggleScreenOff(_ id: DeviceID) { change(id) { $0.overrides.screenOff.toggle() } }
-    public func toggleStayAwake(_ id: DeviceID) { change(id) { $0.overrides.stayAwake.toggle() } }
+    public func toggleAudio(_ id: DeviceID) { toggle(id, .audio) }
+    public func toggleAlwaysOnTop(_ id: DeviceID) { toggle(id, .alwaysOnTop) }
+    public func toggleScreenOff(_ id: DeviceID) { toggle(id, .screenOff) }
+    public func toggleStayAwake(_ id: DeviceID) { toggle(id, .stayAwake) }
+
+    /// Sets the override to the opposite of what the menu shows (the default Profile plus the
+    /// override), or unsets it when that is what the Profile says anyway.
+    public func toggle(_ id: DeviceID, _ which: MirrorOverrides.Switch) {
+        guard env.allowsChanges else { return }
+        configManager.update { config in
+            guard let device = config.device(id) else { return }
+            let profile = config.defaultProfile(for: device)
+            config.updateDevice(id) { $0.overrides.toggle(which, profile: profile) }
+        }
+        publish()
+    }
 
     public func toggleAutoConnect(_ id: DeviceID) async {
         change(id) { $0.autoConnect.toggle() }
@@ -724,13 +802,13 @@ public actor DeviceManager {
         if configManager.config.device(id)?.pinnedPort == true { await refresh() }
     }
 
-    private func change(_ id: DeviceID, _ body: @escaping (inout DeviceConfig) -> Void) {
+    func change(_ id: DeviceID, _ body: @escaping (inout DeviceConfig) -> Void) {
         guard env.allowsChanges else { return }
         configManager.update { $0.updateDevice(id, body) }
         publish()
     }
 
-    private func touch(_ id: DeviceID) {
+    func touch(_ id: DeviceID) {
         let now = Date()
         configManager.update { $0.updateDevice(id) { $0.lastUsed = now } }
     }
@@ -809,6 +887,12 @@ public actor DeviceManager {
                 lastUsed: device.lastUsed,
                 mirroringPID: session?.pid
             )
+            row.effective = device.overrides.effective(for: config.defaultProfile(for: device))
+            row.notifications = device.notifications
+            row.notificationsStreaming = notificationStreams[device.id] != nil
+            row.pinnedApps = device.pinnedApps
+            row.recentApps = device.recentAppsToShow
+            row.keyboardAndMouse = otgSessions[device.id].map { $0.stopRequested ? .stopping : .running }
             row.isRecording = session?.recordingPath != nil
             row.isStopping = session?.stopRequested == true
             row.portReverses = PortReverses.rows(shared: config.portReverses, own: device.portReverses, active: active)
@@ -855,7 +939,7 @@ public actor DeviceManager {
             configProblem: configManager.problem,
             tools: Tool.allCases.map { ToolStatus(tool: $0, path: tools[$0], installHint: $0.installHint) },
             devices: Snapshot.sorted(rows),
-            profiles: config.profiles.map(\.name),
+            profiles: config.profiles.map(ProfileSummary.init),
             activity: activity,
             message: message
         )
@@ -868,6 +952,7 @@ public actor DeviceManager {
         snapshot.simulatorsAvailable = simulatorsAvailable
         snapshot.sharedPortReverses = config.portReverses
         snapshot.customCommands = config.customCommands
+        snapshot.appWindows = appWindows.values.sorted { $0.openedAt < $1.openedAt }.map(\.row)
         return snapshot
     }
 }

@@ -1,0 +1,191 @@
+import CoreGraphics
+import Foundation
+
+/// An app installed on a Device, from `scrcpy --list-apps`.
+public struct AndroidApp: Codable, Sendable, Equatable, Hashable, Identifiable {
+    public var name: String
+    public var package: String
+    /// Marked `*` by scrcpy: part of the system image rather than installed by the user.
+    public var isSystem: Bool
+
+    public var id: String { package }
+
+    public init(name: String, package: String, isSystem: Bool) {
+        self.name = name
+        self.package = package
+        self.isSystem = isSystem
+    }
+
+    public var ref: AppRef { AppRef(package: package, name: name) }
+}
+
+public enum AppListParser {
+    /// `scrcpy -s <serial> --list-apps`. Takes about 5 s on a phone.
+    public static func arguments(adbSerial: String) -> [String] {
+        ["--serial=\(adbSerial)", "--list-apps"]
+    }
+
+    /// Reads lines like ` * Calculator      com.miui.calculator` (`*`: system app) and
+    /// ` - Amazon Shopping     in.amazon.mShop.android.shopping` (`-`: user app). Names may contain
+    /// spaces; the package is the last word. Everything else scrcpy prints is ignored.
+    /// Sorted: user apps first, then by name.
+    public static func parse(_ output: String) -> [AndroidApp] {
+        var seen = Set<String>()
+        let apps = output.split(whereSeparator: \.isNewline).compactMap { line -> AndroidApp? in
+            let trimmed = line.trimmingCharacters(in: .whitespaces)
+            guard trimmed.hasPrefix("* ") || trimmed.hasPrefix("- ") else { return nil }
+            let words = trimmed.dropFirst(2).split(whereSeparator: \.isWhitespace)
+            guard let last = words.last, isPackage(last) else { return nil }
+            let name = words.dropLast().joined(separator: " ")
+            let package = String(last)
+            guard seen.insert(package).inserted else { return nil }
+            return AndroidApp(name: name.isEmpty ? AppNames.fallback(package) : name, package: package,
+                              isSystem: trimmed.hasPrefix("*"))
+        }
+        return sorted(apps)
+    }
+
+    public static func sorted(_ apps: [AndroidApp]) -> [AndroidApp] {
+        apps.sorted { a, b in
+            if a.isSystem != b.isSystem { return !a.isSystem }
+            let order = a.name.localizedStandardCompare(b.name)
+            return order == .orderedSame ? a.package < b.package : order == .orderedAscending
+        }
+    }
+
+    /// A Java package name: dot-separated identifiers.
+    static func isPackage(_ text: Substring) -> Bool {
+        let parts = text.split(separator: ".", omittingEmptySubsequences: false)
+        return parts.count >= 2 && parts.allSatisfy { part in
+            guard let first = part.first, first.isLetter || first == "_" else { return false }
+            return part.allSatisfy { $0.isLetter || $0.isNumber || $0 == "_" }
+        }
+    }
+
+    /// Filters for the All Apps window: by name or package, case and diacritics ignored; system
+    /// apps only when asked for.
+    public static func filter(_ apps: [AndroidApp], query: String, showSystem: Bool) -> [AndroidApp] {
+        let q = query.trimmingCharacters(in: .whitespaces)
+        return apps.filter { app in
+            (showSystem || !app.isSystem)
+                && (q.isEmpty || app.name.localizedStandardContains(q) || app.package.localizedStandardContains(q))
+        }
+    }
+}
+
+public enum AppNames {
+    /// A display name for a package without asking the Device: the last part of the package,
+    /// capitalised (`com.miui.calculator` → "Calculator").
+    public static func fallback(_ package: String) -> String {
+        let last = package.split(separator: ".").last.map(String.init) ?? package
+        return last.prefix(1).uppercased() + last.dropFirst()
+    }
+
+    /// The app's name from a cached app list, else a remembered pinned or recent app, else the
+    /// fallback. Never runs `--list-apps`.
+    public static func name(for package: String, apps: [AndroidApp]?, remembered: [AppRef]) -> String {
+        if let app = apps?.first(where: { $0.package == package }) { return app.name }
+        if let ref = remembered.first(where: { $0.package == package }) { return ref.name }
+        return fallback(package)
+    }
+}
+
+// MARK: Pinned and recent apps
+
+extension DeviceConfig {
+    /// How many recently opened apps are remembered (the menu shows up to 5 that are not pinned).
+    public static let recentAppsLimit = 10
+    public static let recentAppsShown = 5
+
+    /// Records that an app was opened: it moves to the front of the recent list.
+    public mutating func noteOpened(_ app: AppRef) {
+        recentApps.removeAll { $0.package == app.package }
+        recentApps.insert(app, at: 0)
+        if recentApps.count > Self.recentAppsLimit { recentApps.removeLast(recentApps.count - Self.recentAppsLimit) }
+        // A pinned app keeps its newest name.
+        if let index = pinnedApps.firstIndex(where: { $0.package == app.package }) { pinnedApps[index] = app }
+    }
+
+    /// Pins the app, or unpins it when it is pinned.
+    public mutating func togglePin(_ app: AppRef) {
+        if pinnedApps.contains(where: { $0.package == app.package }) {
+            pinnedApps.removeAll { $0.package == app.package }
+        } else {
+            pinnedApps.append(app)
+        }
+    }
+
+    /// The recent apps the menu lists: not pinned, at most `recentAppsShown`.
+    public var recentAppsToShow: [AppRef] {
+        let pinned = Set(pinnedApps.map(\.package))
+        return Array(recentApps.filter { !pinned.contains($0.package) }.prefix(Self.recentAppsShown))
+    }
+}
+
+// MARK: App Windows
+
+/// An App Window's virtual screen and scrcpy command line.
+public enum AppWindow {
+    /// The virtual screen's density when the config has no `appWindowDPI`.
+    public static let defaultDPI = 240
+
+    public struct Size: Sendable, Equatable, Codable {
+        public var width: Int
+        public var height: Int
+
+        public init(width: Int, height: Int) {
+            self.width = width
+            self.height = height
+        }
+    }
+
+    /// Desktop-shaped: 80% of the display's height, 16:10, at most 90% of its width, in pixels
+    /// (scrcpy sizes windows in pixels; the virtual screen starts at the window's size). Both sides
+    /// are rounded down to a multiple of 8, which video encoders want.
+    public static func size(displayPixelWidth: Int, displayPixelHeight: Int) -> Size? {
+        guard displayPixelWidth > 0, displayPixelHeight > 0 else { return nil }
+        var height = Double(displayPixelHeight) * 0.8
+        var width = height * 16 / 10
+        let maxWidth = Double(displayPixelWidth) * 0.9
+        if width > maxWidth {
+            width = maxWidth
+            height = width * 10 / 16
+        }
+        func down8(_ v: Double) -> Int { max(8, Int(v) / 8 * 8) }
+        return Size(width: down8(width), height: down8(height))
+    }
+
+    /// The main display's App Window size.
+    public static func defaultSize() -> Size? {
+        let display = CGMainDisplayID()
+        let mode = CGDisplayCopyDisplayMode(display)
+        let bounds = CGDisplayBounds(display)
+        return size(displayPixelWidth: mode?.pixelWidth ?? Int(bounds.width),
+                    displayPixelHeight: mode?.pixelHeight ?? Int(bounds.height))
+    }
+
+    /// The window title: "<App> · <Device>", or "Desktop · <Device>" for a Desktop.
+    public static func title(appName: String?, deviceName: String) -> String {
+        "\(appName ?? "Desktop") · \(deviceName)"
+    }
+
+    /// `--new-display=<W>x<H>/<dpi> --flex-display [--start-app=<package>] --no-audio
+    /// --window-title=<App> · <Device> --serial=<adb serial>`. No package opens a Desktop.
+    public static func arguments(package: String?, title: String, adbSerial: String, size: Size?, dpi: Int) -> [String] {
+        let display = size.map { "--new-display=\($0.width)x\($0.height)/\(dpi)" } ?? "--new-display=/\(dpi)"
+        var args = [display, "--flex-display"]
+        if let package { args.append("--start-app=\(package)") }
+        args += ["--no-audio", "--window-title=\(title)", "--serial=\(adbSerial)"]
+        return args
+    }
+}
+
+// MARK: Keyboard and mouse only
+
+public enum OtgMode {
+    /// `scrcpy --otg --serial=<usb serial>`: the Mac's keyboard and mouse act as if plugged into
+    /// the Device. Works over USB only, and needs no Mirroring.
+    public static func arguments(usbSerial: String, title: String) -> [String] {
+        ["--otg", "--window-title=\(title)", "--serial=\(usbSerial)"]
+    }
+}

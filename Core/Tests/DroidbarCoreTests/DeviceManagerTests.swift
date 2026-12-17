@@ -99,7 +99,7 @@ struct DeviceManagerTests {
         #expect(tvRow.defaultProfile == "TV")
         let phoneRow = try #require(snapshot.devices.first { $0.id == "USB123" })
         #expect(phoneRow.route == .usb)
-        #expect(phoneRow.defaultProfile == "Balanced")
+        #expect(phoneRow.defaultProfile == "Everyday")
     }
 
     @Test func `dump mode never changes anything`() async throws {
@@ -151,7 +151,7 @@ struct MenuBuilderTests {
         Snapshot(configPath: "/tmp/c.json", configProblem: nil,
                  tools: [ToolStatus(tool: .adb, path: adb, installHint: Tool.adb.installHint),
                          ToolStatus(tool: .scrcpy, path: scrcpy, installHint: Tool.scrcpy.installHint)],
-                 devices: devices, profiles: Profile.defaults.map(\.name), activity: nil, message: nil)
+                 devices: devices, profiles: Profile.defaults.map(ProfileSummary.init), activity: nil, message: nil)
     }
 
     func titles(_ entries: [MenuEntry]) -> [String] {
@@ -161,7 +161,7 @@ struct MenuBuilderTests {
     func row(_ id: String, status: DeviceStatus) -> DeviceRow {
         DeviceRow(id: id, name: id, serial: id, kind: .phone, kindOverridden: false, status: status, route: nil,
                   adbSerial: nil, address: "10.0.0.2", isRemembered: true, isPending: false, autoConnect: true,
-                  pinnedPort: false, defaultProfile: "Balanced", overrides: MirrorOverrides(), lastUsed: nil, mirroringPID: nil)
+                  pinnedPort: false, defaultProfile: "Everyday", overrides: MirrorOverrides(), lastUsed: nil, mirroringPID: nil)
     }
 
     @Test func `zero devices still offers adding one`() {

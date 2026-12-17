@@ -3,16 +3,33 @@ import Testing
 @testable import DroidbarCore
 
 struct ScrcpyTests {
-    let balanced = Profile.defaults[0]
+    let everyday = Profile.defaults[0]
+    /// A Profile with record placeholders, as users may still have one.
+    let record = Profile(name: "Record", options: ["--max-size=1080", "--record={recordings}/{name}-{timestamp}.mp4"])
     func context(_ name: String = "Desk Phone", serial: String = "10.0.0.2:5555") -> ScrcpyArguments.Context {
         .init(nickname: name, adbSerial: serial, recordingsFolder: "~/Movies/Droidbar",
               date: Date(timeIntervalSince1970: 0), homeDirectory: "/Users/test")
     }
 
-    @Test func `default overrides: no audio, always on top, then title and serial`() {
-        let args = ScrcpyArguments.build(profile: balanced, overrides: MirrorOverrides(), context: context())
+    @Test func `unset overrides leave the Profile alone, then title and serial`() {
+        let args = ScrcpyArguments.build(profile: everyday, overrides: MirrorOverrides(), context: context())
         #expect(args == ["--max-size=1080", "--max-fps=60", "--video-bit-rate=8M", "--no-audio",
                          "--always-on-top", "--window-title=Desk Phone", "--serial=10.0.0.2:5555"])
+        let plain = ScrcpyArguments.build(profile: Profile(name: "P", options: ["--max-fps=30"]), overrides: MirrorOverrides(),
+                                          context: context())
+        #expect(plain == ["--max-fps=30", "--window-title=Desk Phone", "--serial=10.0.0.2:5555"])
+    }
+
+    @Test func `only set overrides change the options`() {
+        let profile = Profile(name: "P", options: ["--max-fps=30", "--no-audio", "--always-on-top", "-S"])
+        let audioOnly = ScrcpyArguments.build(profile: profile, overrides: MirrorOverrides(audio: true), context: context())
+        #expect(audioOnly == ["--max-fps=30", "--always-on-top", "-S", "--window-title=Desk Phone", "--serial=10.0.0.2:5555"])
+        let off = ScrcpyArguments.build(profile: profile, overrides: MirrorOverrides(alwaysOnTop: false, screenOff: false, stayAwake: true),
+                                        context: context())
+        #expect(off == ["--max-fps=30", "--no-audio", "--stay-awake", "--window-title=Desk Phone", "--serial=10.0.0.2:5555"])
+        let noAudio = ScrcpyArguments.build(profile: Profile(name: "W", options: ["--fullscreen"]),
+                                            overrides: MirrorOverrides(audio: false), context: context())
+        #expect(noAudio == ["--fullscreen", "--no-audio", "--window-title=Desk Phone", "--serial=10.0.0.2:5555"])
     }
 
     @Test func `overrides replace Profile options`() {
@@ -24,13 +41,12 @@ struct ScrcpyTests {
     }
 
     @Test func `screen off already in the Profile is not duplicated`() {
-        let screenOff = Profile.defaults.first { $0.name == "Screen off" }!
+        let screenOff = Profile.defaults.first { $0.name == "Desk" }!
         let args = ScrcpyArguments.build(profile: screenOff, overrides: MirrorOverrides(screenOff: true), context: context())
         #expect(args.filter { $0 == "--turn-screen-off" }.count == 1)
     }
 
     @Test func `Record expands placeholders`() {
-        let record = Profile.defaults.first { $0.name == "Record" }!
         let args = ScrcpyArguments.build(profile: record, overrides: MirrorOverrides(), context: context("TV: Den/1"))
         let option = args.first { $0.hasPrefix("--record=") }
         let expectedStamp: String = {

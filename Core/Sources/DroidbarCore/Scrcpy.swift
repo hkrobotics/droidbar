@@ -28,22 +28,22 @@ public enum ScrcpyArguments {
     public static func build(profile: Profile, overrides: MirrorOverrides, context: Context) -> [String] {
         var args = profile.options.map { expand($0, context: context) }
 
+        // Only the overrides that are set change anything; unset ones leave the Profile's options.
         if let maxSize = overrides.maxSize { set(&args, "--max-size", value: String(maxSize)) }
-        if overrides.audio {
-            remove(&args, "--no-audio")
-        } else {
-            set(&args, "--no-audio")
+        switch overrides.audio {
+        case true?: remove(&args, "--no-audio")
+        case false?: set(&args, "--no-audio")
+        case nil: break
         }
-        if overrides.alwaysOnTop {
-            set(&args, "--always-on-top")
-        } else {
-            remove(&args, "--always-on-top")
-        }
-        if overrides.screenOff { set(&args, "--turn-screen-off") }
-        if overrides.stayAwake { set(&args, "--stay-awake") }
+        apply(&args, overrides.alwaysOnTop, "--always-on-top")
+        apply(&args, overrides.screenOff, "--turn-screen-off", short: "-S")
+        apply(&args, overrides.stayAwake, "--stay-awake", short: "-w")
 
-        // A Profile that sizes or places the window itself is left alone.
-        let sizesWindow = args.contains { ["--window-height", "--window-width", "--fullscreen", "-f", "--no-window"].contains(String(key(of: $0))) }
+        // A Profile that sizes or places the window itself, or has none, is left alone.
+        let sizesWindow = args.contains {
+            ["--window-height", "--window-width", "--fullscreen", "-f", "--no-window", "--no-video", "--no-video-playback"]
+                .contains(String(key(of: $0)))
+        }
         if let height = context.windowHeight, !sizesWindow {
             set(&args, "--window-height", value: String(height))
         }
@@ -51,6 +51,14 @@ public enum ScrcpyArguments {
         remove(&args, "-s")
         set(&args, "--serial", value: context.adbSerial)
         return args
+    }
+
+    /// A switch override: true adds the flag once, false removes it (and its short form), nil
+    /// leaves the Profile's options.
+    static func apply(_ args: inout [String], _ value: Bool?, _ flag: String, short: String? = nil) {
+        guard let value else { return }
+        if let short { remove(&args, short) }
+        if value { set(&args, flag) } else { remove(&args, flag) }
     }
 
     /// The folder a `--record=` option writes into, so it can be created first.

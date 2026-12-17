@@ -76,7 +76,22 @@ extension Config {
         profiles[index].options = options
     }
 
-    /// Deletes a Profile. Devices that used it fall back to their Kind's default (Balanced for a
+    /// Saves the Settings editor's changes to a Profile: options, description and icon, then the
+    /// name (Devices that use it follow). A blank description or icon is removed.
+    public mutating func updateProfile(_ name: String, newName: String, options: [String], description: String?,
+                                       icon: String?) throws(ConfigEditError) {
+        try setProfileOptions(name, options)
+        guard let index = profiles.firstIndex(where: { $0.name == name }) else { throw .noSuchProfile(name) }
+        func clean(_ text: String?) -> String? {
+            let trimmed = text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
+            return trimmed.isEmpty ? nil : trimmed
+        }
+        profiles[index].description = clean(description)
+        profiles[index].icon = clean(icon)
+        try renameProfile(name, to: newName)
+    }
+
+    /// Deletes a Profile. Devices that used it fall back to their Kind's default (Everyday for a
     /// Phone, TV for a TV).
     public mutating func deleteProfile(_ name: String) throws(ConfigEditError) {
         guard profiles.contains(where: { $0.name == name }) else { throw .noSuchProfile(name) }

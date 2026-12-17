@@ -1,0 +1,202 @@
+import Foundation
+
+/// An App Window droidbar opened: one scrcpy process on its own virtual screen.
+struct AppWindowSession: Equatable {
+    var pid: Int32
+    var deviceID: DeviceID
+    var package: String?
+    var title: String
+    var openedAt: ContinuousClock.Instant = .now
+    var closeRequested = false
+
+    var row: AppWindowRow {
+        AppWindowRow(pid: pid, deviceID: deviceID, package: package, title: title, isClosing: closeRequested)
+    }
+}
+
+/// A `scrcpy --otg` process.
+struct OtgSession: Equatable {
+    var pid: Int32
+    var stopRequested = false
+}
+
+/// Why the app list could not be read.
+public enum AppListError: Error, Sendable, Equatable, CustomStringConvertible {
+    case notConnected(String)
+    case noTools
+    case failed(String)
+
+    public var description: String {
+        switch self {
+        case let .notConnected(name): "\(name) is not connected"
+        case .noTools: "Listing apps needs adb and scrcpy"
+        case let .failed(detail): detail
+        }
+    }
+}
+
+// MARK: Apps and App Windows (stage 5)
+
+extension DeviceManager {
+    /// The Device's apps from `scrcpy --list-apps` (about 5 s), cached for the session. `refresh`
+    /// reads them again.
+    public func listApps(_ id: DeviceID, refresh: Bool = false) async -> Result<[AndroidApp], AppListError> {
+        if !refresh, let cached = appLists[id] { return .success(cached) }
+        guard let adb = tools.url(.adb), let scrcpy = tools.url(.scrcpy) else { return .failure(.noTools) }
+        guard let serial = adbSerial(for: .device(id)) else { return .failure(.notConnected(displayName(of: .device(id)))) }
+        var environment = ProcessInfo.processInfo.environment
+        environment["ADB"] = adb.path
+        let result = await env.runner.run(scrcpy, AppListParser.arguments(adbSerial: serial), environment: environment,
+                                          timeout: .seconds(45))
+        let apps = AppListParser.parse(result.output)
+        guard result.succeeded, !apps.isEmpty else {
+            let reason = ScrcpyFailure.reason(fromLog: result.output)
+                ?? CustomCommandRunner.failureDetail(result, maxLines: 2, timeout: .seconds(45))
+            return .failure(.failed(reason.isEmpty ? "scrcpy listed no apps" : reason))
+        }
+        appLists[id] = apps
+        return .success(apps)
+    }
+
+    /// The cached app list, without asking the Device.
+    public func cachedApps(_ id: DeviceID) -> [AndroidApp]? { appLists[id] }
+
+    /// The name to show for a package: from the cached list, a pinned or recent app, or the
+    /// package itself. Never runs `--list-apps`.
+    func appName(for package: String, on id: DeviceID) -> String {
+        let device = configManager.config.device(id)
+        return AppNames.name(for: package, apps: appLists[id],
+                             remembered: (device?.pinnedApps ?? []) + (device?.recentApps ?? []))
+    }
+
+    /// Opens an app in an App Window (nil package: a Desktop), connecting first if needed.
+    /// Returns the scrcpy pid, or nil with `message` set.
+    @discardableResult
+    public func openApp(_ id: DeviceID, package: String?, name: String? = nil) async -> Int32? {
+        guard env.allowsChanges else { return nil }
+        guard let adb = tools.url(.adb), let scrcpy = tools.url(.scrcpy) else {
+            message = "App Windows need adb and scrcpy"
+            publish()
+            return nil
+        }
+        message = nil
+        if configManager.config.device(id).map(isConnected) == false {
+            await connect(id, userInitiated: true)
+        }
+        guard let serial = adbSerial(for: .device(id)) else {
+            if message == nil { message = "\(displayName(of: .device(id))) is not connected" }
+            publish()
+            return nil
+        }
+        let config = configManager.config
+        let deviceName = displayName(of: .device(id))
+        let appName = package.map { name ?? appName(for: $0, on: id) }
+        let title = AppWindow.title(appName: appName, deviceName: deviceName)
+        let args = AppWindow.arguments(package: package, title: title, adbSerial: serial, size: env.appWindowSize(),
+                                       dpi: config.appWindowDPI ?? AppWindow.defaultDPI)
+        let logFile = scrcpyLogFile("app-" + id)
+        let offset = Self.fileSize(logFile)
+        do {
+            let pid = try spawnScrcpy(scrcpy, adb: adb, arguments: args, logFile: logFile)
+            log.info("App Window \(pid) opened with \(args.joined(separator: " "), privacy: .private)")
+            appWindows[pid] = AppWindowSession(pid: pid, deviceID: id, package: package, title: title)
+            exitWatcher.watch(pid) { [weak self] status in
+                guard let self else { return }
+                Task { await self.appWindowClosed(pid, status: status, logFile: logFile, offset: offset) }
+            }
+            if let package, let appName {
+                let ref = AppRef(package: package, name: appName)
+                configManager.update { $0.updateDevice(id) { $0.noteOpened(ref) } }
+            }
+            touch(id)
+            publish()
+            return pid
+        } catch {
+            message = "Could not start scrcpy: \(error)"
+            publish()
+            return nil
+        }
+    }
+
+    /// An App Window's scrcpy exited. App Windows are never restarted; a failure is reported.
+    func appWindowClosed(_ pid: Int32, status: Int32?, logFile: URL?, offset: UInt64) {
+        guard let session = appWindows.removeValue(forKey: pid) else { return }
+        eventHandler?(.appWindowClosed(title: session.title, pid: pid, status: status))
+        if MirrorRestartPolicy.isFailure(status), !session.closeRequested {
+            let reason = ScrcpyFailure.reason(fromLog: Self.logTail(logFile, from: offset))
+            message = "\(session.title) ended with an error" + (reason.map { ": \($0)" } ?? " (\(status ?? -1))")
+            log.notice("App Window \(pid) exited with \(status ?? -1)")
+        }
+        publish()
+    }
+
+    /// Closes an App Window like closing its window (SIGTERM); the app ends with its virtual screen.
+    public func closeAppWindow(_ pid: Int32) {
+        guard var session = appWindows[pid] else { return }
+        session.closeRequested = true
+        appWindows[pid] = session
+        kill(pid, SIGTERM)
+        publish()
+    }
+
+    /// The pids of the Device's open App Windows.
+    public func appWindowPIDs(_ id: DeviceID) -> [Int32] {
+        appWindows.values.filter { $0.deviceID == id }.map(\.pid)
+    }
+
+    /// Pins the app to the top of "Open App", or unpins it.
+    public func togglePin(_ id: DeviceID, app: AppRef) {
+        change(id) { $0.togglePin(app) }
+    }
+
+    // MARK: Keyboard and mouse only
+
+    /// "Use Mac Keyboard & Mouse": `scrcpy --otg` for a Device connected by USB.
+    public func useKeyboardAndMouse(_ id: DeviceID) {
+        guard env.allowsChanges, otgSessions[id] == nil else { return }
+        guard let adb = tools.url(.adb), let scrcpy = tools.url(.scrcpy) else {
+            message = "This needs scrcpy"
+            publish()
+            return
+        }
+        guard let usb = connectionsFor(id).first(where: { $0.route == .usb && $0.state.isOnline }) else {
+            message = "Connect \(displayName(of: .device(id))) by USB to use this Mac's keyboard and mouse"
+            publish()
+            return
+        }
+        message = nil
+        let name = displayName(of: .device(id))
+        let logFile = scrcpyLogFile("otg-" + id)
+        let offset = Self.fileSize(logFile)
+        do {
+            let pid = try spawnScrcpy(scrcpy, adb: adb, arguments: OtgMode.arguments(usbSerial: usb.id, title: "Keyboard & Mouse · \(name)"),
+                                      logFile: logFile)
+            otgSessions[id] = OtgSession(pid: pid)
+            exitWatcher.watch(pid) { [weak self] status in
+                guard let self else { return }
+                Task { await self.keyboardAndMouseEnded(id, pid: pid, status: status, logFile: logFile, offset: offset) }
+            }
+        } catch {
+            message = "Could not start scrcpy: \(error)"
+        }
+        publish()
+    }
+
+    public func stopKeyboardAndMouse(_ id: DeviceID) {
+        guard var session = otgSessions[id] else { return }
+        session.stopRequested = true
+        otgSessions[id] = session
+        kill(session.pid, SIGTERM)
+        publish()
+    }
+
+    func keyboardAndMouseEnded(_ id: DeviceID, pid: Int32, status: Int32?, logFile: URL?, offset: UInt64) {
+        guard let session = otgSessions[id], session.pid == pid else { return }
+        otgSessions[id] = nil
+        if MirrorRestartPolicy.isFailure(status), !session.stopRequested {
+            let reason = ScrcpyFailure.reason(fromLog: Self.logTail(logFile, from: offset))
+            message = "Keyboard & Mouse for \(displayName(of: .device(id))) ended" + (reason.map { ": \($0)" } ?? " (\(status ?? -1))")
+        }
+        publish()
+    }
+}

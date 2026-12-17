@@ -14,29 +14,18 @@ struct TempDir: ~Copyable {
 }
 
 struct ConfigTests {
-    @Test func `default Profiles match the spec`() {
-        let profiles = Dictionary(uniqueKeysWithValues: Profile.defaults.map { ($0.name, $0.options) })
-        #expect(Profile.defaults.map(\.name) == ["Balanced", "Sharp", "Light", "TV", "Screen off", "Record"])
-        #expect(profiles["Balanced"] == ["--max-size=1080", "--max-fps=60", "--video-bit-rate=8M"])
-        #expect(profiles["Sharp"] == ["--max-fps=60", "--video-bit-rate=16M"])
-        #expect(profiles["Light"] == ["--max-size=720", "--max-fps=30", "--video-bit-rate=2M"])
-        #expect(profiles["TV"] == ["--max-size=480", "--max-fps=15", "--video-bit-rate=2M", "--keyboard=uhid"])
-        #expect(profiles["Screen off"] == profiles["Balanced"]! + ["--turn-screen-off", "--stay-awake"])
-        #expect(profiles["Record"] == profiles["Balanced"]! + ["--record={recordings}/{name}-{timestamp}.mp4"])
-    }
-
-    @Test func `Phones default to Balanced and TVs to TV`() {
+    @Test func `Phones default to Everyday and TVs to TV`() {
         var config = Config()
         let phone = DeviceConfig(serial: "P")
         let tv = DeviceConfig(serial: "T", detectedKind: .tv)
         let overriddenToPhone = DeviceConfig(serial: "O", kind: .phone, detectedKind: .tv)
-        let chosen = DeviceConfig(serial: "C", profile: "Sharp")
+        let chosen = DeviceConfig(serial: "C", profile: "Crisp")
         let stale = DeviceConfig(serial: "S", profile: "Deleted")
-        #expect(config.defaultProfile(for: phone)?.name == "Balanced")
+        #expect(config.defaultProfile(for: phone)?.name == "Everyday")
         #expect(config.defaultProfile(for: tv)?.name == "TV")
-        #expect(config.defaultProfile(for: overriddenToPhone)?.name == "Balanced")
-        #expect(config.defaultProfile(for: chosen)?.name == "Sharp")
-        #expect(config.defaultProfile(for: stale)?.name == "Balanced")
+        #expect(config.defaultProfile(for: overriddenToPhone)?.name == "Everyday")
+        #expect(config.defaultProfile(for: chosen)?.name == "Crisp")
+        #expect(config.defaultProfile(for: stale)?.name == "Everyday")
         config.profiles = [Profile(name: "Only", options: [])]
         #expect(config.defaultProfile(for: tv)?.name == "Only")
     }
@@ -50,7 +39,7 @@ struct ConfigTests {
         config.customCommands = [CustomCommand(name: "Logcat", command: "adb -s {serial} logcat")]
         config.devices = [
             DeviceConfig(serial: "S1", nickname: "Desk", lastIP: "10.0.0.2", kind: .tv, autoConnect: false,
-                         pinnedPort: true, profile: "Light", overrides: MirrorOverrides(maxSize: 720, audio: true),
+                         pinnedPort: true, profile: "Weak Wi-Fi", overrides: MirrorOverrides(maxSize: 720, audio: true),
                          portReverses: [3000], model: "Model", detectedKind: .tv,
                          lastUsed: Date(timeIntervalSince1970: 1_700_000_000)),
             DeviceConfig(lastIP: "10.0.0.3"),

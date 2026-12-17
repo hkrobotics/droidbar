@@ -1,0 +1,129 @@
+import Foundation
+
+/// A running `adb logcat` stream of `notification_enqueue` events for one Device.
+struct NotificationStream {
+    var adbSerial: String
+    var stream: LineStream
+    var task: Task<Void, Never>
+
+    var identity: ObjectIdentifier { ObjectIdentifier(stream) }
+}
+
+// MARK: Notification Mirroring (stage 5)
+
+/// While a Device with Notification Mirroring on is Connected, one long-running logcat stream
+/// is read line by line; nothing polls. Each `notification_enqueue` line is the Device announcing
+/// a notification. After a short pause that gathers a burst, one `dumpsys notification` gives the
+/// title and text. Contents are never logged, saved or put in a Snapshot.
+extension DeviceManager {
+    /// How long to wait after an event before reading `dumpsys`, so a burst costs one read.
+    static let notificationCoalesceDelay: Duration = .milliseconds(400)
+
+    public func toggleNotifications(_ id: DeviceID) {
+        change(id) { $0.notifications.toggle() }
+        syncNotificationStreams()
+        publish()
+    }
+
+    /// Starts a stream for each Connected Device with Notification Mirroring on, and stops the
+    /// others. A stream whose connection changed is restarted on the new one. Called after each
+    /// refresh (launch, menu open, wake, network change) and when the switch changes.
+    func syncNotificationStreams() {
+        guard env.allowsChanges, let adb = tools.url(.adb) else { return }
+        var wanted: [DeviceID: String] = [:]
+        for device in configManager.config.devices where device.notifications {
+            if let serial = adbSerial(for: .device(device.id)) { wanted[device.id] = serial }
+        }
+        for (id, current) in notificationStreams where wanted[id] != current.adbSerial || !current.stream.isRunning {
+            stopNotificationStream(id)
+        }
+        for (id, serial) in wanted where notificationStreams[id] == nil {
+            startNotificationStream(id, adbSerial: serial, adb: adb)
+        }
+    }
+
+    private func startNotificationStream(_ id: DeviceID, adbSerial: String, adb: URL) {
+        let stream: LineStream
+        do {
+            stream = try env.lineStream(adb, NotificationEnqueue.logcatArguments(adbSerial: adbSerial, since: Date()))
+        } catch {
+            log.error("could not start the notification stream: \(error.localizedDescription, privacy: .public)")
+            return
+        }
+        let identity = ObjectIdentifier(stream)
+        let task = Task { [weak self, stream] in
+            for await line in stream.lines {
+                await self?.notificationLine(id, line)
+            }
+            await self?.notificationStreamEnded(id, identity: identity)
+        }
+        notificationStreams[id] = NotificationStream(adbSerial: adbSerial, stream: stream, task: task)
+        log.info("notification stream started")
+    }
+
+    func stopNotificationStream(_ id: DeviceID) {
+        guard let current = notificationStreams.removeValue(forKey: id) else { return }
+        current.stream.stop()
+        current.task.cancel()
+        pendingNotifications[id] = nil
+        log.info("notification stream stopped")
+    }
+
+    /// Stops every stream (for tests and `--run-action`).
+    public func stopAllNotificationStreams() {
+        for id in notificationStreams.keys { stopNotificationStream(id) }
+        publish()
+    }
+
+    private func notificationStreamEnded(_ id: DeviceID, identity: ObjectIdentifier) {
+        // The Device went away or adb ended; the next refresh starts a new stream if it is back.
+        guard notificationStreams[id]?.identity == identity else { return }
+        notificationStreams[id] = nil
+        pendingNotifications[id] = nil
+        log.info("notification stream ended")
+        publish()
+    }
+
+    func notificationLine(_ id: DeviceID, _ line: String) async {
+        guard let event = NotificationEnqueue.parse(line), event.isShowable else { return }
+        let first = pendingNotifications[id, default: []].isEmpty
+        pendingNotifications[id, default: []].append(event)
+        guard first else { return }
+        try? await Task.sleep(for: Self.notificationCoalesceDelay)
+        await flushNotifications(id)
+    }
+
+    private func flushNotifications(_ id: DeviceID) async {
+        let events = pendingNotifications.removeValue(forKey: id) ?? []
+        guard !events.isEmpty, let adb = tools.url(.adb), let serial = notificationStreams[id]?.adbSerial else { return }
+        let result = await env.runner.run(adb, ["-s", serial] + NotificationRecord.dumpsysArguments, timeout: .seconds(10))
+        guard result.succeeded else {
+            log.error("dumpsys notification failed with \(result.exitCode)")
+            return
+        }
+        let records = NotificationRecord.parse(result.stdout)
+        let deviceName = displayName(of: .device(id))
+        // The last event per key wins: an app that posts and updates at once is shown once.
+        var latest: [String: NotificationEnqueue] = [:]
+        var order: [String] = []
+        for event in events {
+            if latest[event.key] == nil { order.append(event.key) }
+            latest[event.key] = event
+        }
+        var shown = 0
+        for key in order {
+            guard let event = latest[key],
+                  let notification = MirroredNotification.make(event: event, record: NotificationRecord.match(event, in: records),
+                                                                 deviceID: id, deviceName: deviceName,
+                                                                 appName: appName(for: event.package, on: id)),
+                  shownNotifications.isNew(notification)
+            else { continue }
+            shown += 1
+            eventHandler?(.notification(notification))
+        }
+        log.info("notifications: \(events.count) events, \(shown) shown")
+    }
+
+    /// The Devices with a running stream.
+    public func notificationStreamDevices() -> [DeviceID] { Array(notificationStreams.keys) }
+}
