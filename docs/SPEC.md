@@ -193,3 +193,7 @@ The app binary accepts `--dump-state`: it loads the config, resolves tools, quer
 ### Copy one-time codes
 
 Offer Copy code for a single 4–8 digit number with a verification hint. Re-read the banner only on an authenticated click. watch-notifications reports availability only.
+
+### Quick Open
+
+Option-Shift-O focuses All Apps for the first Connected Device in menu order. Settings can reassign it. quick-open <query> opens the first matching user app for four seconds.

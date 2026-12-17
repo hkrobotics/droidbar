@@ -58,7 +58,10 @@ final class StatusController {
             await manager.start()
         }
 
-        Hotkeys.register(openMenu: { [weak self] in self?.openMenu() },
+        Hotkeys.register(quickOpen: { [weak self] in
+            guard let self, let device = snapshot.quickOpenDevice else { self?.openMenu(); return }
+            allAppsWindow.show(device)
+        }, openMenu: { [weak self] in self?.openMenu() },
                          mirrorMostRecent: { [weak self] in self?.mirrorMostRecent() })
 
         observers = SystemObservers { [weak self] reason in

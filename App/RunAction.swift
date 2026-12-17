@@ -152,7 +152,18 @@ enum RunAction {
             case let .failure(error):
                 return fail(error.description)
             }
-        case "open-app":
+        case "open-app", "quick-open":
+            var target = target
+            var rest = rest
+            if rest[0] == "quick-open" {
+                guard let device = await manager.snapshot().quickOpenDevice,
+                      case let .success(apps) = await manager.listApps(device.id, refresh: true),
+                      let app = AppListParser.filter(apps, query: target, showSystem: false).first else {
+                    return fail("No matching app on a Connected Device")
+                }
+                target = device.id
+                rest = ["open-app", target, app.package]
+            }
             // Opens an App Window through the menu's code, keeps it open for <seconds>, then
             // closes it like Stop and waits for scrcpy to exit.
             guard rest.count >= 3 else { return fail(usage) }

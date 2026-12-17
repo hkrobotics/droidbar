@@ -219,6 +219,7 @@ private struct GeneralTab: View {
             Section {
                 LaunchAtLogin.Toggle("Launch at login")
                 KeyboardShortcuts.Recorder("Open menu:", name: .openMenu)
+                KeyboardShortcuts.Recorder("Quick Open:", name: .quickOpen)
                 KeyboardShortcuts.Recorder("Mirror most recently used Device:", name: .mirrorMostRecent)
             } footer: {
                 Text("Kept in this Mac's preferences, not in the config file.")

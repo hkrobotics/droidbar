@@ -7,3 +7,5 @@ import Testing
     #expect(oneTimeCode("order 123456") == nil)
     #expect(oneTimeCode("code 1234 or 5678") == nil)
 }
+
+@Test func quickOpenNeedsConnection() { #expect(Snapshot.empty.quickOpenDevice == nil) }

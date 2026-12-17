@@ -202,3 +202,7 @@ extension Snapshot {
         return String(decoding: data, as: UTF8.self)
     }
 }
+
+extension Snapshot {
+    public var quickOpenDevice: DeviceRow? { devices.first { $0.status.isConnected } }
+}
