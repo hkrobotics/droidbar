@@ -40,6 +40,7 @@ enum RunAction {
             guard let battery = await manager.snapshot().devices.first(where: { $0.id == target })?.battery else { return fail("Battery unavailable") }
             print(battery.label)
             return 0
+        case "connect": await manager.connect(target)
         case "boot-simulator": await manager.simulatorAction(target, .boot)
         case "shutdown-simulator": await manager.simulatorAction(target, .shutDown)
         case "start-emulator": await manager.startEmulator(target)

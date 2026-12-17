@@ -201,3 +201,7 @@ Option-Shift-O focuses All Apps for the first Connected Device in menu order. Se
 ### Battery
 
 Read dumpsys battery on refresh. Show percent and charging on the Device row. Notify once at or below 20% until charging or recovery. battery <id> prints the reading.
+
+### Wireless debugging discovery
+
+After the Pinned Port probe, try adb mdns services entries for the same IP and connect service only. Fall back to the existing Scan with its 60-second back-off. connect <id> uses the manual path.

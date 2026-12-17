@@ -15,3 +15,12 @@ import Testing
     #expect(Battery("level: 20\nstatus: 2")?.low == false)
     #expect(Battery("") == nil)
 }
+
+@Test func wirelessService() {
+    let listing = """
+    a _adb-tls-connect._tcp. desk:43210
+    b _adb-tls-pairing._tcp desk:43211
+    c _adb-tls-connect._tcp other:43212
+    """
+    #expect(AdbParser.wirelessPorts(listing, host: "desk") == [43210])
+}

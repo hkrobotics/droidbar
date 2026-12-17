@@ -278,3 +278,15 @@ public enum AdbParser {
         return nil
     }
 }
+
+extension AdbParser {
+    static func wirelessPorts(_ services: String, host: String) -> [Int] {
+        services.split(separator: "\n").compactMap { line in
+            let fields = line.split(whereSeparator: \.isWhitespace)
+            guard fields.count == 3, fields[1].trimmingCharacters(in: CharacterSet(charactersIn: ".")) == "_adb-tls-connect._tcp",
+                  fields[2].hasPrefix(host + ":"), let port = Int(fields[2].dropFirst(host.count + 1)),
+                  (1...65535).contains(port) else { return nil }
+            return port
+        }
+    }
+}

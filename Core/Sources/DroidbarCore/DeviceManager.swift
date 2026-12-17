@@ -385,6 +385,13 @@ public actor DeviceManager {
         case .closed:
             break
         }
+        let services = await env.runner.run(adb, ["mdns", "services"], timeout: .seconds(3))
+        if services.succeeded {
+            for port in AdbParser.wirelessPorts(services.stdout, host: ip) {
+                let outcome = await adbConnect(adb, ip: ip, port: port)
+                if outcome == .connected || outcome == .unauthorized { return outcome }
+            }
+        }
         guard scanAllowed else { return .refused }
         let ports = await env.scanner.openPorts(host: ip, ports: PortScanner.wirelessDebuggingPorts)
         var sawTrustRefusal = false
