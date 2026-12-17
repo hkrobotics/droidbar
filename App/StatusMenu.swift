@@ -24,6 +24,7 @@ final class StatusMenu: NSMenu, NSMenuDelegate {
         MainActor.assumeIsolated {
             autoenablesItems = false
             delegate = self
+            minimumWidth = Self.width
         }
     }
 
@@ -86,9 +87,21 @@ final class StatusMenu: NSMenu, NSMenuDelegate {
     }
 
     private func configure(_ item: NSMenuItem, with model: MenuItemModel) {
-        if item.title != model.title { item.title = model.title }
+        let title = Self.clipped(model.title, to: 44)
+        let subtitle = model.subtitle.map { Self.clipped($0, to: 52) }
+        if item.title != title { item.title = title }
         if #available(macOS 14.4, *) {
-            if item.subtitle != model.subtitle { item.subtitle = model.subtitle }
+            if item.subtitle != subtitle { item.subtitle = subtitle }
+        }
+        let wasClipped = title != model.title || subtitle != model.subtitle
+        item.toolTip = wasClipped ? [model.title, model.subtitle].compactMap { $0 }.joined(separator: "\n") : nil
+        // A long message would stretch the whole menu, so it wraps inside the menu's width instead.
+        let wraps = !model.enabled && model.action == nil && model.children == nil
+            && model.subtitle == nil && model.title.count > 44
+        if wraps {
+            if (item.view as? WrappedNote)?.text != model.title { item.view = WrappedNote(model.title, width: Self.width) }
+        } else if item.view != nil {
+            item.view = nil
         }
         item.badge = model.detail.map { NSMenuItemBadge(string: $0) }
         item.image = model.icon.flatMap(Self.image)
@@ -109,6 +122,18 @@ final class StatusMenu: NSMenu, NSMenuDelegate {
     @objc private func itemChosen(_ sender: NSMenuItem) {
         guard let box = sender.representedObject as? ActionBox else { return }
         onAction?(box.action)
+    }
+
+    // MARK: Width
+
+    /// The menu's width. Rows are clipped or wrapped to fit, so the menu does not change size
+    /// with what it happens to be showing.
+    private static let width: CGFloat = 340
+
+    private static func clipped(_ text: String, to limit: Int) -> String {
+        guard text.count > limit else { return text }
+        let head = (limit - 1) * 2 / 3
+        return text.prefix(head) + "…" + text.suffix(limit - 1 - head)
     }
 
     // MARK: Icons
@@ -138,4 +163,29 @@ final class StatusMenu: NSMenu, NSMenuDelegate {
         images[icon] = image
         return image
     }
+}
+
+/// A message row that wraps over several lines at the menu's width.
+private final class WrappedNote: NSView {
+    let text: String
+
+    init(_ text: String, width: CGFloat) {
+        self.text = text
+        let inset: CGFloat = 14
+        let label = NSTextField(wrappingLabelWithString: text)
+        label.font = .systemFont(ofSize: NSFont.smallSystemFontSize)
+        label.textColor = .secondaryLabelColor
+        label.isSelectable = false
+        label.preferredMaxLayoutWidth = width - inset * 2
+        let height = ceil(label.sizeThatFits(NSSize(width: width - inset * 2, height: .greatestFiniteMagnitude)).height)
+        super.init(frame: NSRect(x: 0, y: 0, width: width, height: height + 8))
+        label.frame = NSRect(x: inset, y: 4, width: width - inset * 2, height: height)
+        label.autoresizingMask = [.width]
+        autoresizingMask = [.width]
+        addSubview(label)
+        setAccessibilityLabel(text)
+    }
+
+    @available(*, unavailable)
+    required init?(coder: NSCoder) { fatalError("not used") }
 }
