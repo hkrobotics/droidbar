@@ -183,6 +183,16 @@ public enum MediaMode: String, Sendable, CaseIterable {
         }
     }
 
+    /// What a Sound choice does, under its title.
+    public var explanation: String? {
+        switch self {
+        case .listen: "Plays on the Device and on this Mac"
+        case .output: "Plays on this Mac only"
+        case .mic: "The Device's microphone on this Mac's speakers"
+        default: nil
+        }
+    }
+
     public var options: [String] {
         if ![Self.listen, .output, .mic].contains(self) {
             var args = ["--video-source=camera", "--no-audio", "--camera-facing=" + (self == .front || self == .webcam ? "front" : "back")]

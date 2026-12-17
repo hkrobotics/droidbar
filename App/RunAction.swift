@@ -23,6 +23,7 @@ enum RunAction {
       list-apps <device id> [--names]
       open-app <device id> <package>|desktop [<seconds>]
       watch-notifications <device id> <seconds> [--show <package>]
+      render-panel <out.png> [--path <row>,<row>…] [--snapshot <dump-state.json>] [--light]
     """
 
     static func run(arguments: [String]) async -> Int32 {
@@ -42,6 +43,22 @@ enum RunAction {
             rest.firstIndex(of: name).flatMap { $0 + 1 < rest.count ? rest[$0 + 1] : nil }
         }
         switch rest[0] {
+        case "render-panel":
+            // render-panel <out.png> [--path 1,0] [--snapshot <dump-state.json>] [--light]
+            var snapshot = await manager.snapshot()
+            if let file = option("--snapshot") {
+                do {
+                    let decoder = JSONDecoder()
+                    decoder.dateDecodingStrategy = .iso8601
+                    snapshot = try decoder.decode(Snapshot.self, from: Data(contentsOf: URL(fileURLWithPath: file)))
+                } catch {
+                    return fail("Could not read \(file): \(error)")
+                }
+            }
+            let path = (option("--path") ?? "").split(separator: ",").compactMap { Int($0) }
+            guard let png = StatusPanel.renderPNG(entries: MenuBuilder.build(snapshot), path: path, dark: !rest.contains("--light")),
+                  (try? png.write(to: URL(fileURLWithPath: target))) != nil else { return fail("Could not render the panel") }
+            return 0
         case "battery":
             guard let battery = await manager.snapshot().devices.first(where: { $0.id == target })?.battery else { return fail("Battery unavailable") }
             print(battery.label)

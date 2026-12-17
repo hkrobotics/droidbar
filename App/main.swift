@@ -18,6 +18,8 @@ if arguments.contains("--run-action") {
         let code = await RunAction.run(arguments: arguments)
         exit(code)
     }
+    // Drawing views needs the real main thread, which `dispatchMain` gives away.
+    if arguments.contains("render-panel") || arguments.contains("render-settings") { RunLoop.main.run() }
     dispatchMain()
 }
 

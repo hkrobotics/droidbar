@@ -6,7 +6,8 @@ import os
 /// Owns the status item and turns menu actions into `DeviceManager` calls.
 final class StatusController {
     private let statusItem = NSStatusBar.system.statusItem(withLength: NSStatusItem.variableLength)
-    private let menu = StatusMenu()
+    private let menu = StatusPanel()
+    private var statusClick: MenuClosure?
     private let manager: DeviceManager
     private var registeredApps = Set<String>()
     private var frameTask: Task<Void, Never>?
@@ -47,13 +48,20 @@ final class StatusController {
             }
         }
 
-        statusItem.menu = menu
         StatusIcon.logAssetStatus()
         statusItem.button?.image = StatusIcon.image(connected: false, mirroring: false)
         statusItem.button?.toolTip = "Droidbar"
         Logger.app.info("status item ready: button \(self.statusItem.button != nil), visible \(self.statusItem.isVisible), image \(self.statusItem.button?.image != nil)")
         menu.onOpen = { [weak self] in self?.menuWillOpen() }
         menu.onAction = { [weak self] action in self?.perform(action) }
+        // A click (or the "open menu" hotkey's performClick) shows the panel in place of a menu.
+        statusClick = MenuClosure { [weak self] in
+            guard let self, let button = statusItem.button else { return }
+            menu.toggle(from: button)
+        }
+        statusItem.button?.target = statusClick
+        statusItem.button?.action = #selector(MenuClosure.run)
+        statusItem.button?.sendAction(on: [.leftMouseDown, .rightMouseDown])
 
         let (stream, continuation) = AsyncStream.makeStream(of: Snapshot.self, bufferingPolicy: .bufferingNewest(1))
         Task { [weak self] in
@@ -501,7 +509,7 @@ final class MenuClosure: NSObject {
         return item
     }
 
-    @objc private func run() { handler() }
+    @objc func run() { handler() }
 }
 
 /// A text field that puts the caret after its text when focused, instead of selecting all of it,

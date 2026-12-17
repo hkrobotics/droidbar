@@ -184,6 +184,10 @@ struct Stage2MenuTests {
 
     func item(_ entries: [MenuEntry], _ title: String) -> MenuItemModel? {
         for case let .item(i) in entries where i.title == title { return i }
+        // Rows are grouped behind others ("Mirroring Options", "Connection"): look inside too.
+        for case let .item(i) in entries {
+            if let found = i.children.flatMap({ item($0, title) }) { return found }
+        }
         return nil
     }
 
