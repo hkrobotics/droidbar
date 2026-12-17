@@ -243,7 +243,13 @@ extension DeviceManager {
             $0.deviceID == id && !$0.closeRequested && $0.wantsAudio
         }
         if !needed {
-            if let pid = audioHelpers.removeValue(forKey: id) { kill(pid, SIGTERM) }
+            if let pid = audioHelpers[id] {
+                kill(pid, SIGTERM)
+                Task {
+                    try? await Task.sleep(for: Self.windowlessStopGrace)
+                    if audioHelpers[id] == pid { kill(pid, SIGKILL) }
+                }
+            }
             return
         }
         guard audioOwner(id) == nil, let adb = tools.url(.adb), let scrcpy = tools.url(.scrcpy),

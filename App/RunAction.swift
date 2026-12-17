@@ -7,12 +7,18 @@ import Foundation
 enum RunAction {
     static let usage = """
     usage: Droidbar --run-action <action> [--config <path>]
+      battery <id> | connect <id> | quick-open <query> | everyday-30 <id>
+      mute <id> <packages> | notification-pause <id> | audio-handover <id>
+      control <id> play|louder|quieter|lock|priority|off
+      send <id> link|text|file <value> | grab <id> photo|screenshot <path>
+      developer <id> link|dark|clean|restore|log|clear|uninstall [value] [--confirm]
+      profile-frame <name> <crop|none> <0|90|180|270|auto>
       boot-simulator <udid> | shutdown-simulator <udid>
       start-emulator <avd> | stop-emulator <avd>
       run-command <index> device|emulator|simulator <id>
       screenshot device|emulator <id> <output.png>
-      record device|emulator <id> <seconds>
-      mirror device|emulator <id> <seconds> [--profile <name>]
+      record device|emulator <id> <seconds> [--background]
+      mirror device|emulator <id> <seconds> [--profile <name>] [--mode listen|output|mic|front|back|torch|zoom|cameraRecord|webcam]
       install-apk <path.apk> [<adb serial>]
       list-apps <device id> [--names]
       open-app <device id> <package>|desktop [<seconds>]
@@ -49,7 +55,28 @@ enum RunAction {
             print(await manager.notificationStreamDevices().contains(target) ? "running" : "paused")
             await manager.pauseNotifications("lock", paused: false)
         case "everyday-30": await manager.toggleEveryday30(target)
-        case "audio-owner": print(await manager.audioOwner(target).map(String.init) ?? "none")
+        case "audio-handover":
+            guard await manager.snapshot().devices.first(where: { $0.id == target })?.effective.audio == true else {
+                return fail("Enable Audio in the test config")
+            }
+            await manager.mirror(target, profile: nil)
+            try? await Task.sleep(for: .seconds(3))
+            let owner = await manager.audioOwner(target)
+            let desktop = await manager.openApp(target, package: nil)
+            try? await Task.sleep(for: .seconds(3))
+            await manager.stop(.device(target))
+            try? await Task.sleep(for: .seconds(4))
+            let next = await manager.audioOwner(target)
+            let windows = await manager.appWindowPIDs(target)
+            await manager.stopAllMirroring()
+            for _ in 0..<60 {
+                let state = await manager.snapshot()
+                if state.appWindows.isEmpty, await manager.audioOwner(target) == nil, await !manager.hasSession(.device(target)) { break }
+                try? await Task.sleep(for: .milliseconds(200))
+            }
+            guard let desktop, windows.contains(desktop), owner != nil, next != nil, owner != next,
+                  await manager.audioOwner(target) == nil else { return fail("Audio hand-over failed") }
+            print("Audio transferred and stopped")
         case "control":
             guard rest.count == 3, let control = PhoneControl(rawValue: rest[2]), await manager.control(target, control) else { return fail("Control failed") }
         case "send":

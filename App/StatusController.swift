@@ -566,16 +566,20 @@ extension StatusController {
 
 extension StatusController {
     private func showLog(_ stream: LineStream, title: String) {
-        let alert = NSAlert()
-        alert.messageText = title
-        alert.addButton(withTitle: "Stop")
+        let window = NSWindow(contentRect: NSRect(x: 0, y: 0, width: 620, height: 360),
+                              styleMask: [.titled, .closable, .resizable], backing: .buffered, defer: false)
+        window.title = title
+        window.isReleasedWhenClosed = false
         let scroll = NSScrollView(frame: NSRect(x: 0, y: 0, width: 620, height: 360))
         scroll.hasVerticalScroller = true
         let text = NSTextView(frame: scroll.bounds)
         text.isEditable = false
         text.isVerticallyResizable = true
         scroll.documentView = text
-        alert.accessoryView = scroll
+        window.contentView = scroll
+        window.center()
+        window.makeKeyAndOrderFront(nil)
+        NSApp.activate()
         let reader = Task {
             for await line in stream.lines {
                 text.textStorage?.append(NSAttributedString(string: line + "\n"))
@@ -585,8 +589,10 @@ extension StatusController {
                 text.scrollToEndOfDocument(nil)
             }
         }
-        alert.runModal()
-        reader.cancel()
-        stream.stop()
+        Task {
+            while window.isVisible { try? await Task.sleep(for: .milliseconds(250)) }
+            reader.cancel()
+            stream.stop()
+        }
     }
 }

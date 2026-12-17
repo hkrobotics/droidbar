@@ -119,6 +119,7 @@ extension DeviceManager {
     }
 
     private func flushNotifications(_ id: DeviceID) async {
+        let identity = notificationStreams[id]?.identity
         let events = pendingNotifications.removeValue(forKey: id) ?? []
         guard !events.isEmpty, let adb = tools.url(.adb), let serial = notificationStreams[id]?.adbSerial else { return }
         let result = await env.runner.run(adb, ["-s", serial] + NotificationRecord.dumpsysArguments, timeout: .seconds(10))
@@ -126,7 +127,7 @@ extension DeviceManager {
             log.error("dumpsys notification failed with \(result.exitCode)")
             return
         }
-        guard notificationStreams[id]?.adbSerial == serial else { return }
+        guard notificationStreams[id]?.identity == identity else { return }
         let records = NotificationRecord.parse(result.stdout)
         let deviceName = displayName(of: appTarget(id))
         // The last event per key wins: an app that posts and updates at once is shown once.

@@ -188,6 +188,7 @@ The app binary accepts `--dump-state`: it loads the config, resolves tools, quer
 - `watch-notifications <device id> <seconds> [--show <package>]`: turns Notification Mirroring on for the Device in the given config (for an emulator, starts the stream without a switch), reads the stream for `<seconds>` and counts events. With `--show` it reports only Copy code availability for the named package.
 
 `--dump-state` also includes, per Device, the effective switches, Notification Mirroring (`notifications`, and `notificationsStreaming`, always false there since it never starts streams), pinned and recent apps; the Profiles with their descriptions and icons; and open App Windows. Never notification contents.
+
 ## Stage 6
 
 ### Copy one-time codes
@@ -232,7 +233,7 @@ Open the front camera at 1280 × 720 pixels with a helper explaining OBS window 
 
 ### Audio hand-over
 
-When the audio owner closes, keep surviving windows intact. A tracked windowless output process serves the remaining windows that requested Audio and ends with the last one. audio-owner <id> reports current ownership in the manager.
+When the audio owner closes, keep surviving windows intact. A tracked windowless output process serves the remaining windows that requested Audio and ends with the last one. With Audio enabled, audio-handover <id> opens Mirroring and a Desktop, closes Mirroring, checks the new owner, then stops both.
 
 ### Phone controls
 
