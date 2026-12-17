@@ -53,6 +53,7 @@ public enum MenuAction: Hashable, Sendable {
     case showAllApps(DeviceID)
     /// Brings an open App Window to the front.
     case focusAppWindow(pid: Int32)
+    case send(DeviceID, String)
     case control(DeviceID, PhoneControl)
     case media(DeviceID, MediaMode)
     case everyday30(DeviceID)
@@ -288,6 +289,11 @@ public enum MenuBuilder {
             rows.append(.item(MenuItemModel("Mirror With", icon: MenuIcon("rectangle.stack"),
                                             enabled: scrcpy && adb && !mirroring, children: profileRows)))
             rows.append(openAppItem(device, snapshot: snapshot))
+            rows.append(.item(MenuItemModel("Send to Device", icon: MenuIcon("paperplane"), enabled: connected && adb, children: [
+                .item(MenuItemModel("Open Clipboard Link", icon: MenuIcon("link"), action: .send(id, "link"))),
+                .item(MenuItemModel("Type Clipboard Text", icon: MenuIcon("keyboard"), action: .send(id, "text"))),
+                .item(MenuItemModel("Send File…", icon: MenuIcon("doc"), action: .send(id, "file")))
+            ])))
             let controls: [MenuEntry] = PhoneControl.allCases.map { control in
                 .item(MenuItemModel(control.details.0, icon: MenuIcon(control.details.1), action: .control(id, control)))
             }

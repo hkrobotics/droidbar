@@ -67,3 +67,8 @@ import Testing
 }
 
 @Test func lockUsesSleep() { #expect(PhoneControl.lock.details.2 == "input keyevent 223") }
+
+@Test func sendInput() {
+    #expect(DeviceManager.sendArguments("link", value: "file:///tmp") == nil)
+    #expect(DeviceManager.sendArguments("text", value: "$(whoami)")?.last == "input text '$(whoami)'")
+}

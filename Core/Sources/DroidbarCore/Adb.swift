@@ -317,3 +317,26 @@ extension DeviceManager {
         await deviceCommand(id, ["shell", control.details.2]).succeeded
     }
 }
+
+extension DeviceManager {
+    static func sendArguments(_ kind: String, value: String) -> [String]? {
+        guard !value.isEmpty else { return nil }
+        switch kind {
+        case "link":
+            guard let url = URL(string: value), ["http", "https"].contains(url.scheme?.lowercased()), url.host != nil else { return nil }
+            return ["shell", "am start -a android.intent.action.VIEW -d " + CustomCommandRunner.shellQuote(value)]
+        case "text":
+            guard value.utf8.allSatisfy({ (32...126).contains($0) }) else { return nil }
+            // Android input interprets %s as a space. Send literal percent signs separately.
+            let commands = value.components(separatedBy: "%").map { "input text " + CustomCommandRunner.shellQuote($0) }
+            return ["shell", commands.joined(separator: " && input text '%' && ")]
+        case "file": return ["push", URL(fileURLWithPath: value).path, "/sdcard/Download/"]
+        default: return nil
+        }
+    }
+
+    public func send(_ id: DeviceID, kind: String, value: String) async -> Bool {
+        guard let args = Self.sendArguments(kind, value: value) else { return false }
+        return await deviceCommand(id, args, timeout: .seconds(120)).succeeded
+    }
+}

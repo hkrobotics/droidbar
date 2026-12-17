@@ -224,6 +224,19 @@ final class StatusController {
             guard let device = snapshot.devices.first(where: { $0.id == id }) else { return }
             allAppsWindow.show(device)
         case let .focusAppWindow(pid): bringToFront(pid: pid)
+        case let .send(id, kind):
+            let value: String?
+            if kind == "file" {
+                let panel = NSOpenPanel()
+                guard panel.runModal() == .OK else { return }
+                value = panel.url?.path
+            } else { value = NSPasteboard.general.string(forType: .string) }
+            Task {
+                guard let value, await manager.send(id, kind: kind, value: value) else {
+                    notifier.notify(title: "Send to Device failed", body: "Check the connection and input. Text supports printable ASCII only.")
+                    return
+                }
+            }
         case let .control(id, control):
             Task {
                 if await !manager.control(id, control) { notifier.notify(title: control.details.0, body: "Device command failed") }

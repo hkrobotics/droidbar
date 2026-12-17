@@ -237,3 +237,7 @@ When the audio owner closes, keep surviving windows intact. A tracked windowless
 ### Phone controls
 
 Send media, volume and sleep key events. Do Not Disturb uses Android notification service commands for priority or off. control <id> <play|louder|quieter|lock|priority|off> uses the same commands.
+
+### Send to Device
+
+send <id> link|text|file <value> opens a web URL, types printable ASCII via Android input, or pushes a file to Download. The menu reads the clipboard only on demand.
