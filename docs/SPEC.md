@@ -32,7 +32,7 @@ Per Device: serial (absent for a Pending Device), nickname, last IP, Kind overri
 
 - A Device is identified by `ro.serialno`. USB, Pinned Port and Wireless debugging connections to the same serial are one Device.
 - Only one connection per Device is kept, in the order USB, Pinned Port (`:5555`), Wireless debugging. The others are disconnected. This is always on.
-- Kind is TV when the Device reports itself as a television (`ro.build.characteristics` contains `tv`, or the leanback feature); otherwise Phone. The config override wins.
+- Kind is TV when the Device reports itself as a television (`ro.build.characteristics` contains `tv`, or the leanback feature); otherwise Phone. It is not shown in the menu; a `kind` override in the config file wins.
 - Connecting to a Known or Pending Device by its last IP: try `:5555`, then Scan ports 30000-50000 on that IP only and try each open port. A Scan should finish in a few seconds: native sockets, high concurrency, short timeout.
 - A connect that reaches a debugging port but is refused for trust means the Device is not Paired; the menu offers Pair.
 - Auto-connect runs for Known and Pending Devices with it on: at launch, when the menu opens, on wake, and on network change. Never on a timer.

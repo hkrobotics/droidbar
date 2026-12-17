@@ -710,7 +710,6 @@ public actor DeviceManager {
     public func toggleAlwaysOnTop(_ id: DeviceID) { change(id) { $0.overrides.alwaysOnTop.toggle() } }
     public func toggleScreenOff(_ id: DeviceID) { change(id) { $0.overrides.screenOff.toggle() } }
     public func toggleStayAwake(_ id: DeviceID) { change(id) { $0.overrides.stayAwake.toggle() } }
-    public func setKind(_ id: DeviceID, _ kind: Kind?) { change(id) { $0.kind = kind } }
 
     public func toggleAutoConnect(_ id: DeviceID) async {
         change(id) { $0.autoConnect.toggle() }

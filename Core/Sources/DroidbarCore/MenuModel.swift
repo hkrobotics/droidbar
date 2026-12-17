@@ -16,7 +16,6 @@ public enum MenuAction: Hashable, Sendable {
     case toggleStayAwake(DeviceID)
     case togglePinnedPort(DeviceID)
     case toggleAutoConnect(DeviceID)
-    case setKind(DeviceID, Kind?)
     case rename(DeviceID)
     case forget(DeviceID)
     case mirrorAll
@@ -214,12 +213,6 @@ public enum MenuBuilder {
             rows.append(.item(MenuItemModel("Pinned Port", action: .togglePinnedPort(id), checked: device.pinnedPort)))
         }
         rows.append(.item(MenuItemModel("Auto-connect", action: .toggleAutoConnect(id), checked: device.autoConnect)))
-        let kindRows: [MenuEntry] = [
-            .item(MenuItemModel("Detect", action: .setKind(id, nil), checked: !device.kindOverridden)),
-        ] + Kind.allCases.map { kind in
-            .item(MenuItemModel(kind.label, action: .setKind(id, kind), checked: device.kindOverridden && device.kind == kind))
-        }
-        rows.append(.item(MenuItemModel("Kind", detail: device.kind.label, children: kindRows)))
         rows.append(portReversesItem(device.portReverses, owner: id, canAdd: true))
         if let commands = customCommandsItem(snapshot, .device(id)) { rows.append(commands) }
         rows.append(.separator)

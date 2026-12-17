@@ -140,7 +140,6 @@ final class StatusController {
         case let .toggleStayAwake(id): Task { await manager.toggleStayAwake(id) }
         case let .togglePinnedPort(id): Task { await manager.togglePinnedPort(id) }
         case let .toggleAutoConnect(id): Task { await manager.toggleAutoConnect(id) }
-        case let .setKind(id, kind): Task { await manager.setKind(id, kind) }
         case let .rename(id): rename(id)
         case let .forget(id): forget(id)
         case .mirrorAll: Task { await manager.mirrorAll() }
