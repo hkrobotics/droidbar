@@ -224,7 +224,22 @@ final class StatusController {
             guard let device = snapshot.devices.first(where: { $0.id == id }) else { return }
             allAppsWindow.show(device)
         case let .focusAppWindow(pid): bringToFront(pid: pid)
-        case let .media(id, mode): Task { await manager.startMedia(id, mode: mode) }
+        case let .media(id, mode):
+            Task {
+                guard await manager.startMedia(id, mode: mode), mode == .webcam else { return }
+                let helper = NSAlert()
+                helper.messageText = "Use as Webcam"
+                helper.informativeText = """
+                1. In OBS, add a macOS Screen Capture source and choose Window Capture.
+                2. Select the Device’s Camera window and fit it to the canvas.
+                3. Click Start Virtual Camera in OBS.
+                4. Choose OBS Virtual Camera in your video app.
+
+                Leave the Camera window open. Stop Virtual Camera in OBS when finished, then choose Stop Mirroring.
+                """
+                NSApp.activate()
+                helper.runModal()
+            }
         case let .everyday30(id): Task { await manager.toggleEveryday30(id) }
         case let .mute(id):
             let initial = snapshot.devices.first { $0.id == id }?.mutedPackages.joined(separator: ", ") ?? ""

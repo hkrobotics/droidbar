@@ -167,13 +167,14 @@ public enum MirrorWindow {
 }
 
 public enum MediaMode: String, Sendable, CaseIterable {
-    case listen, output, mic, front, back, torch, zoom, cameraRecord
+    case listen, output, mic, front, back, torch, zoom, cameraRecord, webcam
 
     public var title: String {
         switch self {
         case .listen: "Listen"
         case .output: "Move Sound to Mac"
         case .mic: "Phone Microphone"
+        case .webcam: "Use as Webcam…"
         case .front: "Front Camera"
         case .back: "Back Camera"
         case .torch: "Back Camera with Torch"
@@ -184,7 +185,10 @@ public enum MediaMode: String, Sendable, CaseIterable {
 
     public var options: [String] {
         if ![Self.listen, .output, .mic].contains(self) {
-            var args = ["--video-source=camera", "--no-audio", "--camera-facing=" + (self == .front ? "front" : "back")]
+            var args = ["--video-source=camera", "--no-audio", "--camera-facing=" + (self == .front || self == .webcam ? "front" : "back")]
+            if self == .webcam {
+                args += ["--camera-ar=16:9", "--window-width=1280", "--window-height=720", "--window-borderless"]
+            }
             if self == .torch { args.append("--camera-torch") }
             if self == .zoom { args.append("--camera-zoom=2") }
             if self == .cameraRecord { args.append("--record={recordings}/{name}-camera-{timestamp}.mp4") }

@@ -49,3 +49,8 @@ import Testing
     #expect(MediaMode.zoom.options.contains("--camera-zoom=2"))
     #expect(RecordingPath.recordedFile(in: MediaMode.cameraRecord.options) != nil)
 }
+
+@Test func webcamPixels() {
+    #expect(MediaMode.webcam.options.contains("--window-width=1280"))
+    #expect(MediaMode.webcam.options.contains("--camera-facing=front"))
+}

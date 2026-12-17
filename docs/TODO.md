@@ -19,7 +19,6 @@ Ideas agreed as worth building, not yet designed. When one is taken up, its desi
 
 Listen and Camera exist only as Profiles under "Mirror With". These put them one click away.
 
-- [ ] **"Use as Webcam" helper.** Opens the Camera window sized for OBS and explains the OBS Virtual Camera step. scrcpy cannot be a webcam on macOS by itself.
 
 ## Performance
 

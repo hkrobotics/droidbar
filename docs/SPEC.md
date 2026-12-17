@@ -225,3 +225,7 @@ Choose Listen for duplicate playback, Move Sound to Mac for output capture or Ph
 ### Camera
 
 Use --mode front, back, torch, zoom or cameraRecord. Torch and 2× zoom start on the back camera. MOD+T and MOD+Shift+T control the torch, MOD+Up and MOD+Down zoom. Record Camera saves silent back camera video in the recordings folder.
+
+### Use as Webcam
+
+Open the front camera at 1280 × 720 pixels with a helper explaining OBS window capture and Virtual Camera. --mode webcam opens the same capture window without the instructions.
