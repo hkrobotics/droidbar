@@ -283,8 +283,13 @@ final class StatusController {
     }
 
     private func addDeviceByIP() {
-        guard let text = prompt(title: "Add Device by IP", message: "The Device's IP address on this network.",
-                                placeholder: "192.168.1.20", initial: "", button: "Add")
+        // Pre-fill this Mac's own network prefix so only the last number needs typing.
+        let prefix = LocalNetwork.primaryIPv4()
+            .map { $0.split(separator: ".").dropLast().joined(separator: ".") + "." } ?? ""
+        guard let text = prompt(title: "Add Device by IP",
+                                message: prefix.isEmpty ? "The Device's IP address on this network."
+                                                        : "Type the last number of the Device's IP address.",
+                                placeholder: "IP address", initial: prefix, button: "Add", caretAtEnd: true)
         else { return }
         // Accept "ip" or "ip:port"; the port is found by connecting anyway.
         let ip = text.split(separator: ":").first.map(String.init) ?? text
@@ -317,13 +322,15 @@ final class StatusController {
 
     // MARK: Dialogs
 
-    private func prompt(title: String, message: String, placeholder: String, initial: String, button: String) -> String? {
+    private func prompt(title: String, message: String, placeholder: String, initial: String, button: String,
+                        caretAtEnd: Bool = false) -> String? {
         let alert = NSAlert()
         alert.messageText = title
         alert.informativeText = message
         alert.addButton(withTitle: button)
         alert.addButton(withTitle: "Cancel")
-        let field = NSTextField(frame: NSRect(x: 0, y: 0, width: 240, height: 24))
+        let frame = NSRect(x: 0, y: 0, width: 240, height: 24)
+        let field = caretAtEnd ? CaretAtEndTextField(frame: frame) : NSTextField(frame: frame)
         field.placeholderString = placeholder
         field.stringValue = initial
         alert.accessoryView = field
@@ -359,4 +366,16 @@ final class MenuClosure: NSObject {
     }
 
     @objc private func run() { handler() }
+}
+
+/// A text field that puts the caret after its text when focused, instead of selecting all of it,
+/// so a pre-filled prefix is extended by typing and not replaced.
+private final class CaretAtEndTextField: NSTextField {
+    override func becomeFirstResponder() -> Bool {
+        let became = super.becomeFirstResponder()
+        if became, let editor = currentEditor() {
+            editor.selectedRange = NSRange(location: stringValue.utf16.count, length: 0)
+        }
+        return became
+    }
 }
