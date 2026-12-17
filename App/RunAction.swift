@@ -12,8 +12,11 @@ enum RunAction {
       run-command <index> device|emulator|simulator <id>
       screenshot device|emulator <id> <output.png>
       record device|emulator <id> <seconds>
-      mirror device|emulator <id> <seconds>
+      mirror device|emulator <id> <seconds> [--profile <name>]
       install-apk <path.apk> [<adb serial>]
+      list-apps <device id> [--names]
+      open-app <device id> <package>|desktop [<seconds>]
+      watch-notifications <device id> <seconds> [--show <package>]
     """
 
     static func run(arguments: [String]) async -> Int32 {
@@ -29,6 +32,9 @@ enum RunAction {
         _ = await (devices, virtual)
 
         let target = rest[1]
+        func option(_ name: String) -> String? {
+            rest.firstIndex(of: name).flatMap { $0 + 1 < rest.count ? rest[$0 + 1] : nil }
+        }
         switch rest[0] {
         case "boot-simulator": await manager.simulatorAction(target, .boot)
         case "shutdown-simulator": await manager.simulatorAction(target, .shutDown)
@@ -82,9 +88,10 @@ enum RunAction {
             // Mirrors for <seconds>, printing each session start and end, including automatic
             // restarts; then stops whatever is running. For checking the restart rule.
             guard rest.count >= 4, let android = androidTarget(rest[1], rest[2]), let seconds = Double(rest[3]) else { return fail(usage) }
+            let profile = option("--profile")
             switch android {
-            case let .device(id): await manager.mirror(id, profile: nil)
-            case let .emulator(avd): await manager.mirrorEmulator(avd)
+            case let .device(id): await manager.mirror(id, profile: profile)
+            case let .emulator(avd): await manager.mirrorEmulator(avd, profile: profile)
             }
             Task {
                 try? await Task.sleep(for: .seconds(seconds))
@@ -101,6 +108,9 @@ enum RunAction {
                 case let .event(event):
                     print(describe(event))
                     if stopping, case .sessionEnded = event { break loop }
+                    // Ended for good on its own (failed to start, gave up, or a clean exit).
+                    if case let .sessionEnded(_, _, _, decision) = event, decision == .stay || decision == .failedToStart
+                        || decision == .giveUp { break loop }
                 case let .stopRequested(running):
                     print("stop requested (session running: \(running))")
                     stopping = true
@@ -129,6 +139,87 @@ enum RunAction {
             let outcome = await manager.installAPK(at: target, on: chosen)
             print(outcome.succeeded ? "installed \(outcome.apkName) on \(outcome.targetName)" : "failed: \(outcome.detail)")
             return outcome.succeeded ? 0 : 1
+        case "list-apps":
+            // Prints only counts unless --names is given: an app list says a lot about its owner.
+            switch await manager.listApps(target, refresh: true) {
+            case let .success(apps):
+                let user = apps.filter { !$0.isSystem }.count
+                print("\(apps.count) apps (\(user) user, \(apps.count - user) system)")
+                if rest.contains("--names") {
+                    for app in apps { print("\(app.isSystem ? "*" : "-") \(app.name)  \(app.package)") }
+                }
+                return 0
+            case let .failure(error):
+                return fail(error.description)
+            }
+        case "open-app":
+            // Opens an App Window through the menu's code, keeps it open for <seconds>, then
+            // closes it like Stop and waits for scrcpy to exit.
+            guard rest.count >= 3 else { return fail(usage) }
+            let package = rest[2] == "desktop" ? nil : rest[2]
+            let seconds = rest.count >= 4 ? Double(rest[3]) ?? 4 : 4
+            guard let pid = await manager.openApp(target, package: package) else {
+                return fail(await manager.snapshot().message ?? "the App Window did not open")
+            }
+            let title = await manager.snapshot().appWindows.first { $0.pid == pid }?.title ?? "?"
+            print("App Window \(pid) opened: \(title)")
+            Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                let open = await manager.appWindowPIDs(target).contains(pid)
+                print("after \(seconds) s: \(open ? "still open" : "already closed"); closing")
+                await manager.closeAppWindow(pid)
+                try? await Task.sleep(for: .seconds(30))
+                continuation.yield(.timedOut)
+            }
+            for await item in events {
+                switch item {
+                case let .event(.appWindowClosed(_, closed, status)) where closed == pid:
+                    print("App Window \(pid) exited with \(status.map(String.init) ?? "unknown")")
+                    if let message = await manager.snapshot().message { print("message: \(message)") }
+                    return status == 0 ? 0 : 1
+                case .timedOut:
+                    return fail("scrcpy did not exit within 30 s of closing")
+                default:
+                    continue
+                }
+            }
+        case "watch-notifications":
+            // Turns Notification Mirroring on for the Device (in the config given), reads the
+            // stream for <seconds>, and reports what it would show. Contents are printed only for
+            // the package named with --show, so a check never prints anyone's messages.
+            guard rest.count >= 3, let seconds = Double(rest[2]) else { return fail(usage) }
+            let show = option("--show")
+            if await manager.snapshot().devices.first(where: { $0.id == target })?.notifications != true {
+                await manager.toggleNotifications(target)
+            }
+            guard await manager.notificationStreamDevices().contains(target) else {
+                return fail("no notification stream for \(target) (not connected?)")
+            }
+            print("watching notifications for \(seconds) s")
+            Task {
+                try? await Task.sleep(for: .seconds(seconds))
+                continuation.yield(.timedOut)
+            }
+            var others = 0
+            var mine = 0
+            loop: for await item in events {
+                switch item {
+                case let .event(.notification(n)):
+                    if let show, n.package == show {
+                        mine += 1
+                        print("notification: \(n.macTitle) | title: \(n.title ?? "-") | text: \(n.text ?? "-")")
+                    } else {
+                        others += 1
+                    }
+                case .timedOut:
+                    break loop
+                default:
+                    continue
+                }
+            }
+            await manager.stopAllNotificationStreams()
+            print("\(mine) matching, \(others) other notification\(others == 1 ? "" : "s") (contents not shown)")
+            return 0
         default:
             return fail(usage)
         }
@@ -163,6 +254,12 @@ enum RunAction {
             "\(stamp) recording finished: \(path) (saved: \(saved), clean exit: \(cleanExit))"
         case let .mirroringGaveUp(name, detail):
             "\(stamp) gave up on \(name): \(detail)"
+        case let .mirroringFailed(name, detail):
+            "\(stamp) \(name) could not start: \(detail)"
+        case .notification:
+            "\(stamp) notification (contents not shown)"
+        case let .appWindowClosed(title, pid, status):
+            "\(stamp) App Window \(pid) (\(title)) exited with \(status.map(String.init) ?? "unknown")"
         }
     }
 

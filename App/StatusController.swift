@@ -11,6 +11,7 @@ final class StatusController {
     private var observers: SystemObservers?
     private let pairWindow: PairWindowController
     private let settingsWindow: SettingsWindowController
+    private var allAppsWindow: AllAppsWindowController!
     private let notifier = Notifier()
     private var dropTarget: StatusDropTarget?
     /// Counts checkmark flashes so only the latest one resets the icon.
@@ -22,6 +23,15 @@ final class StatusController {
         self.manager = manager
         pairWindow = PairWindowController { request, id in await manager.pair(request, deviceID: id) }
         settingsWindow = SettingsWindowController(manager: manager)
+        allAppsWindow = AllAppsWindowController(manager: manager) { [weak self] id, app in
+            self?.openApp(id, package: app.package, name: app.name)
+        }
+        notifier.onPermissionChange = { [weak self] in
+            guard let self else { return }
+            apply(snapshot)
+        }
+        notifier.onOpenApp = { [weak self] id, package in self?.openApp(id, package: package, name: nil) }
+        notifier.refreshPermission()
 
         statusItem.menu = menu
         StatusIcon.logAssetStatus()
@@ -60,11 +70,14 @@ final class StatusController {
 
     private func apply(_ snapshot: Snapshot) {
         Logger.app.info("snapshot: \(snapshot.devices.count) devices, connected \(snapshot.anyConnected), mirroring \(snapshot.anyMirroring), \(snapshot.emulators.count) emulators, \(snapshot.simulators.count) simulators")
+        var snapshot = snapshot
+        snapshot.macNotificationsDenied = notifier.denied
         self.snapshot = snapshot
         if !isFlashing { updateIcon() }
         menu.apply(MenuBuilder.build(snapshot))
         dropTarget?.attach(to: statusItem.button)
         settingsWindow.update(tools: snapshot.tools)
+        allAppsWindow.update(snapshot)
     }
 
     private func handle(_ event: ManagerEvent) {
@@ -80,7 +93,11 @@ final class StatusController {
             }
         case let .mirroringGaveUp(name, detail):
             notifier.notify(title: "Mirroring \(name) stopped", body: detail)
-        case .sessionStarted, .sessionEnded:
+        case let .mirroringFailed(name, detail):
+            notifier.notify(title: "Mirroring \(name) could not start", body: detail)
+        case let .notification(notification):
+            notifier.show(notification)
+        case .sessionStarted, .sessionEnded, .appWindowClosed:
             break // The Snapshot shows these.
         }
     }
@@ -181,6 +198,28 @@ final class StatusController {
         case let .stopRecording(target): Task { await manager.stop(target) }
         case let .mirrorEmulator(name): Task { await manager.mirrorEmulator(name) }
         case let .stopEmulatorMirroring(name): Task { await manager.stop(.emulator(name)) }
+        case let .openApp(id, package): openApp(id, package: package, name: nil)
+        case let .showAllApps(id):
+            guard let device = snapshot.devices.first(where: { $0.id == id }) else { return }
+            allAppsWindow.show(device)
+        case let .focusAppWindow(pid): bringToFront(pid: pid)
+        case let .toggleNotifications(id):
+            // Ask for permission when it is switched on, so the prompt explains itself.
+            if snapshot.devices.first(where: { $0.id == id })?.notifications == false { notifier.requestPermission() }
+            Task { await manager.toggleNotifications(id) }
+        case let .useKeyboardAndMouse(id): Task { await manager.useKeyboardAndMouse(id) }
+        case let .stopKeyboardAndMouse(id): Task { await manager.stopKeyboardAndMouse(id) }
+        }
+    }
+
+    // MARK: Stage 5 actions
+
+    /// Opens an app (nil: a Desktop) in an App Window and brings it forward once scrcpy has a window.
+    private func openApp(_ id: DeviceID, package: String?, name: String?) {
+        Task { [manager] in
+            guard let pid = await manager.openApp(id, package: package, name: name) else { return }
+            try? await Task.sleep(for: .seconds(1.5))
+            bringToFront(pid: pid)
         }
     }
 

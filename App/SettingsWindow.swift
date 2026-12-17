@@ -17,7 +17,12 @@ final class SettingsModel {
     var toolDrafts: [Tool: String] = [:]
     var selectedProfile: String?
     var profileName = ""
-    var profileOptions = ""
+    var profileDescription = ""
+    var profileIcon = ""
+    /// The selected Profile's options as controls; its `extra` is edited as `profileExtra`.
+    var profileControls = ProfileControls()
+    /// Options the controls do not cover, one per line.
+    var profileExtra = ""
     var newPort = ""
     /// The Custom Command being edited: an index, or -1 for a new one.
     var selectedCommand: Int?
@@ -41,7 +46,17 @@ final class SettingsModel {
         selectedProfile = name
         let profile = name.flatMap(config.profile(named:))
         profileName = profile?.name ?? ""
-        profileOptions = Profile.optionsText(profile?.options ?? [])
+        profileDescription = profile?.description ?? ""
+        profileIcon = profile?.icon ?? ""
+        profileControls = ProfileControls(options: profile?.options ?? [])
+        profileExtra = Profile.optionsText(profileControls.extra)
+    }
+
+    /// The options the editor would save: the controls, then the extra options.
+    var draftOptions: [String] {
+        var controls = profileControls
+        controls.extra = Profile.parseOptions(profileExtra)
+        return controls.options
     }
 
     func selectCommand(_ index: Int?) {
@@ -191,7 +206,7 @@ struct SettingsView: View {
                     .padding([.horizontal, .bottom], 16)
             }
         }
-        .frame(width: 640, height: 480)
+        .frame(width: 680, height: 600)
     }
 }
 
@@ -289,22 +304,8 @@ private struct ProfilesTab: View {
             .disabled(model.locked)
 
             if let selected = model.selectedProfile {
-                VStack(alignment: .leading, spacing: 8) {
-                    TextField("Name", text: $model.profileName)
-                    Text("Options, one per line").font(.caption).foregroundStyle(.secondary)
-                    TextEditor(text: $model.profileOptions)
-                        .font(.system(.body, design: .monospaced))
-                        .border(Color.secondary.opacity(0.3))
-                    Text("Placeholders: {recordings}, {name}, {serial}, {timestamp}").font(.caption).foregroundStyle(.secondary)
-                    let users = model.config.devices.filter { $0.profile == selected }.count
-                    HStack {
-                        Text(users == 0 ? "No Device has it as its default" : "Default Profile of \(users) Device\(users == 1 ? "" : "s")")
-                            .font(.caption).foregroundStyle(.secondary)
-                        Spacer()
-                        Button("Save") { save(selected) }.keyboardShortcut(.defaultAction)
-                    }
-                }
-                .disabled(model.locked)
+                ProfileEditor(model: model, selected: selected, onSave: { save(selected) })
+                    .disabled(model.locked)
             } else {
                 Text("No Profile selected").foregroundStyle(.secondary).frame(maxWidth: .infinity, maxHeight: .infinity)
             }
@@ -315,7 +316,7 @@ private struct ProfilesTab: View {
                 controller.edit { try $0.deleteProfile(name) }
             }
         } message: {
-            Text("Devices that use it fall back to their Kind's default (Balanced for a Phone, TV for a TV).")
+            Text("Devices that use it fall back to their Kind's default (Everyday for a Phone, TV for a TV).")
         }
     }
 
@@ -326,18 +327,104 @@ private struct ProfilesTab: View {
             name = "New Profile \(n)"
             n += 1
         }
-        let options = model.config.profile(named: Profile.balancedName)?.options ?? ["--max-size=1080"]
+        let options = model.config.everydayProfile?.options ?? ["--max-size=1080"]
         let chosen = name
         controller.edit({ try $0.addProfile(name: chosen, options: options) }, then: { model.selectProfile(chosen) })
     }
 
     private func save(_ selected: String) {
         let newName = model.profileName.trimmingCharacters(in: .whitespacesAndNewlines)
-        let options = Profile.parseOptions(model.profileOptions)
+        let options = model.draftOptions
+        let description = model.profileDescription
+        let icon = model.profileIcon
         controller.edit({ config in
-            try config.setProfileOptions(selected, options)
-            try config.renameProfile(selected, to: newName)
+            try config.updateProfile(selected, newName: newName, options: options, description: description, icon: icon)
         }, then: { model.selectProfile(newName) })
+    }
+}
+
+/// A Profile edited with controls, plus "Extra options" for anything they do not cover.
+private struct ProfileEditor: View {
+    @Bindable var model: SettingsModel
+    let selected: String
+    let onSave: () -> Void
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 8) {
+            ScrollView {
+                Form {
+                    Section {
+                        TextField("Name", text: $model.profileName)
+                        TextField("Description", text: $model.profileDescription, prompt: Text("What it is for, in one line"))
+                        LabeledContent("Icon") {
+                            HStack {
+                                TextField("Icon", text: $model.profileIcon, prompt: Text("SF Symbol name"))
+                                    .labelsHidden()
+                                Image(systemName: model.profileIcon.isEmpty ? "questionmark.square.dashed" : model.profileIcon)
+                                    .frame(width: 20)
+                            }
+                        }
+                    }
+                    Section("Video") {
+                        Picker("Source", selection: $model.profileControls.source) {
+                            ForEach(ProfileControls.Source.allCases) { Text($0.label).tag($0) }
+                        }
+                        Picker("Resolution", selection: $model.profileControls.maxSize) {
+                            Text("Full").tag(Int?.none)
+                            ForEach(choices(ProfileControls.maxSizeChoices, current: model.profileControls.maxSize), id: \.self) {
+                                Text("\($0)p").tag(Int?.some($0))
+                            }
+                        }
+                        Picker("Frame rate", selection: $model.profileControls.maxFPS) {
+                            Text("No cap").tag(Int?.none)
+                            ForEach(choices(ProfileControls.maxFPSChoices, current: model.profileControls.maxFPS), id: \.self) {
+                                Text("\($0) fps").tag(Int?.some($0))
+                            }
+                        }
+                        TextField("Bitrate", text: $model.profileControls.bitRate, prompt: Text("scrcpy's default, e.g. 8M"))
+                        Picker("Codec", selection: $model.profileControls.codec) {
+                            Text("H.264 (default)").tag(String?.none)
+                            Text("H.265").tag(String?.some("h265"))
+                            Text("AV1").tag(String?.some("av1"))
+                            Text("H.264").tag(String?.some("h264"))
+                        }
+                    }
+                    Section("Behaviour") {
+                        Toggle("Audio", isOn: $model.profileControls.audio)
+                        Toggle("Always on top", isOn: $model.profileControls.alwaysOnTop)
+                        Toggle("Turn device screen off", isOn: $model.profileControls.screenOff)
+                        Toggle("Keep device awake", isOn: $model.profileControls.stayAwake)
+                        Toggle("Show touches", isOn: $model.profileControls.showTouches)
+                        Toggle("View only (no control)", isOn: $model.profileControls.viewOnly)
+                        Toggle("Full screen", isOn: $model.profileControls.fullscreen)
+                    }
+                    Section {
+                        TextEditor(text: $model.profileExtra)
+                            .font(.system(.body, design: .monospaced))
+                            .frame(minHeight: 60)
+                    } header: {
+                        Text("Extra options, one per line")
+                    } footer: {
+                        Text("Anything else scrcpy accepts. Placeholders: {recordings}, {name}, {serial}, {timestamp}")
+                            .font(.caption).foregroundStyle(.secondary)
+                    }
+                }
+                .formStyle(.grouped)
+            }
+            let users = model.config.devices.filter { $0.profile == selected }.count
+            HStack {
+                Text(users == 0 ? "No Device has it as its default" : "Default Profile of \(users) Device\(users == 1 ? "" : "s")")
+                    .font(.caption).foregroundStyle(.secondary)
+                Spacer()
+                Button("Save", action: onSave).keyboardShortcut(.defaultAction)
+            }
+        }
+    }
+
+    /// The offered values, plus the Profile's own when it is not one of them.
+    private func choices(_ values: [Int], current: Int?) -> [Int] {
+        guard let current, !values.contains(current) else { return values }
+        return (values + [current]).sorted()
     }
 }
 
