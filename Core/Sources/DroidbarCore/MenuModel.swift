@@ -54,6 +54,7 @@ public enum MenuAction: Hashable, Sendable {
     /// Brings an open App Window to the front.
     case focusAppWindow(pid: Int32)
     case send(DeviceID, String)
+    case grab(DeviceID, String)
     case control(DeviceID, PhoneControl)
     case media(DeviceID, MediaMode)
     case everyday30(DeviceID)
@@ -293,6 +294,10 @@ public enum MenuBuilder {
                 .item(MenuItemModel("Open Clipboard Link", icon: MenuIcon("link"), action: .send(id, "link"))),
                 .item(MenuItemModel("Type Clipboard Text", icon: MenuIcon("keyboard"), action: .send(id, "text"))),
                 .item(MenuItemModel("Send File…", icon: MenuIcon("doc"), action: .send(id, "file")))
+            ])))
+            rows.append(.item(MenuItemModel("Grab from Device", icon: MenuIcon("square.and.arrow.down"), enabled: connected && adb, children: [
+                .item(MenuItemModel("Copy Latest Photo", icon: MenuIcon("photo"), action: .grab(id, "photo"))),
+                .item(MenuItemModel("Copy Latest Screenshot", icon: MenuIcon("camera.viewfinder"), action: .grab(id, "screenshot")))
             ])))
             let controls: [MenuEntry] = PhoneControl.allCases.map { control in
                 .item(MenuItemModel(control.details.0, icon: MenuIcon(control.details.1), action: .control(id, control)))

@@ -54,6 +54,10 @@ enum RunAction {
             guard rest.count == 3, let control = PhoneControl(rawValue: rest[2]), await manager.control(target, control) else { return fail("Control failed") }
         case "send":
             guard rest.count == 4, await manager.send(target, kind: rest[2], value: rest[3]) else { return fail("Send failed") }
+        case "grab":
+            guard rest.count == 4, let data = await manager.grab(target, kind: rest[2]) else { return fail("No image") }
+            do { try data.write(to: URL(fileURLWithPath: rest[3]), options: .withoutOverwriting) }
+            catch { return fail(error.localizedDescription) }
         case "boot-simulator": await manager.simulatorAction(target, .boot)
         case "shutdown-simulator": await manager.simulatorAction(target, .shutDown)
         case "start-emulator": await manager.startEmulator(target)

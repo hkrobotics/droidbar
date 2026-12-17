@@ -241,3 +241,7 @@ Send media, volume and sleep key events. Do Not Disturb uses Android notificatio
 ### Send to Device
 
 send <id> link|text|file <value> opens a web URL, types printable ASCII via Android input, or pushes a file to Download. The menu reads the clipboard only on demand.
+
+### Grab from Device
+
+Copy the newest camera image or screenshot from standard Android folders to the Mac clipboard. grab <id> photo|screenshot <path> saves the original bytes without overwriting.

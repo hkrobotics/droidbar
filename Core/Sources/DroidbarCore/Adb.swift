@@ -340,3 +340,24 @@ extension DeviceManager {
         return await deviceCommand(id, args, timeout: .seconds(120)).succeeded
     }
 }
+
+extension DeviceManager {
+    static func imageScript(_ kind: String) -> String? {
+        let folders: String
+        switch kind {
+        case "photo": folders = "/sdcard/DCIM/Camera"
+        case "screenshot": folders = "/sdcard/Pictures/Screenshots /sdcard/DCIM/Screenshots"
+        default: return nil
+        }
+        return """
+        file=$(find \(folders) -maxdepth 1 -type f 2>/dev/null | grep -Ei '\\.(jpe?g|png|webp|heic)$' | while IFS= read -r f; do stat -c '%Y %n' "$f"; done | sort -rn | head -1 | cut -d' ' -f2-)
+        [ -n "$file" ] && cat "$file"
+        """
+    }
+
+    public func grab(_ id: DeviceID, kind: String) async -> Data? {
+        guard let script = Self.imageScript(kind), let adb = tools.url(.adb), let serial = adbSerial(for: .device(id)) else { return nil }
+        let result = await env.runner.runForData(adb, ["-s", serial, "exec-out", script], timeout: .seconds(60))
+        return result.succeeded && !result.stdout.isEmpty ? result.stdout : nil
+    }
+}

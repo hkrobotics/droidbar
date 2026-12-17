@@ -72,3 +72,8 @@ import Testing
     #expect(DeviceManager.sendArguments("link", value: "file:///tmp") == nil)
     #expect(DeviceManager.sendArguments("text", value: "$(whoami)")?.last == "input text '$(whoami)'")
 }
+
+@Test func imageFolders() {
+    #expect(DeviceManager.imageScript("photo")?.contains("DCIM/Camera") == true)
+    #expect(DeviceManager.imageScript("other") == nil)
+}

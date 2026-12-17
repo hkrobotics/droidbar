@@ -7,7 +7,6 @@ Ideas agreed as worth building, not yet designed. When one is taken up, its desi
 
 ## Later
 
-- [ ] **Grab from Device.** Copy the latest photo or screenshot to the Mac.
 - [ ] **Remembered windows.** Each app's App Window reopens at its last size and position; a hotkey per pinned app.
 - [ ] **Developer tools.** Open a deep link, toggle dark mode, a clean status bar for screenshots, a live log for one app, clear data or uninstall.
 - [ ] **Background recording.** Record with no window and an optional time limit.

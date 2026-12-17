@@ -237,6 +237,15 @@ final class StatusController {
                     return
                 }
             }
+        case let .grab(id, kind):
+            Task {
+                guard let data = await manager.grab(id, kind: kind), let image = NSImage(data: data) else {
+                    notifier.notify(title: "Grab from Device failed", body: "No readable image found.")
+                    return
+                }
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.writeObjects([image])
+            }
         case let .control(id, control):
             Task {
                 if await !manager.control(id, control) { notifier.notify(title: control.details.0, body: "Device command failed") }
