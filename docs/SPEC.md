@@ -209,7 +209,7 @@ After the Pinned Port probe, try adb mdns services entries for the same IP and c
 
 ### Notification filters
 
-Mute a comma-separated list of packages per Device before scheduling any read. Older configs decode to an empty list. Batch events for two seconds without blocking logcat. mute <id> <packages> replaces the list.
+Pick multiple apps in the searchable All Apps list, with existing mutes checked. Mute on Mac also mutes the sending app from a banner. Filter muted packages per Device before scheduling any read. Older configs decode to an empty list. Batch events for two seconds without blocking logcat. mute <id> <packages> replaces the list.
 
 ### Lock and sleep
 
@@ -253,7 +253,7 @@ Sample visible App Window bounds every second only while open. Store per Device 
 
 ### Developer tools
 
-developer <id> link <URI>, dark, clean, restore, log <package>, clear <package> --confirm or uninstall <package> --confirm. Use Android demo mode for a fixed clock and full battery, restoring the prior permission by refusing to enable demo mode unless allowed. Stream only the selected running process, with bounded in-memory history. Confirm destructive operations.
+developer <id> link <URI>, dark, clean, restore, log <package>, clear <package> --confirm or uninstall <package> --confirm. Use Android demo mode for a fixed clock and full battery, restoring the prior permission by refusing to enable demo mode unless allowed. Stream only the selected running process, with bounded in-memory history. Pick Log, Clear and Uninstall targets from All Apps. Confirm destructive operations by app and Device name.
 
 ### Background recording
 

@@ -19,6 +19,13 @@ extension DeviceManager {
     /// How long to wait after an event before reading `dumpsys`, so a burst costs one read.
     static let notificationCoalesceDelay: Duration = .seconds(2)
 
+    public func muteApp(_ id: DeviceID, package: String) {
+        change(id) {
+            if !$0.mutedPackages.contains(package) { $0.mutedPackages.append(package) }
+        }
+        publish()
+    }
+
     public func mute(_ id: DeviceID, packages: String) {
         let names = packages.split(separator: ",").map { $0.trimmingCharacters(in: .whitespaces) }
         change(id) { $0.mutedPackages = names }

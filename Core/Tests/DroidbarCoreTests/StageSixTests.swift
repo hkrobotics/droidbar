@@ -98,3 +98,10 @@ import Testing
     #expect(ProfileControls(options: options).options == options)
     #expect(!ProfileControls(options: ["--crop=10:0:0:0"]).validFrame)
 }
+
+@Test func muteSelectionPreservesHiddenPackages() {
+    var selection = MutedApps(["hidden", "first"])
+    selection.toggle("first")
+    selection.toggle("second")
+    #expect(selection.packages == ["hidden", "second"])
+}
