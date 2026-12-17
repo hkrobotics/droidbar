@@ -33,6 +33,16 @@ final class StatusController {
         }
         notifier.onOpenApp = { [weak self] id, package in self?.openApp(id, package: package, name: nil) }
         notifier.refreshPermission()
+        for (name, paused) in [(NSWorkspace.willSleepNotification, true), (NSWorkspace.didWakeNotification, false)] {
+            _ = NSWorkspace.shared.notificationCenter.addObserver(forName: name, object: nil, queue: .main) { _ in
+                Task { await manager.pauseNotifications("sleep", paused: paused) }
+            }
+        }
+        for (name, paused) in [("com.apple.screenIsLocked", true), ("com.apple.screenIsUnlocked", false)] {
+            _ = DistributedNotificationCenter.default().addObserver(forName: Notification.Name(name), object: nil, queue: .main) { _ in
+                Task { await manager.pauseNotifications("lock", paused: paused) }
+            }
+        }
 
         statusItem.menu = menu
         StatusIcon.logAssetStatus()

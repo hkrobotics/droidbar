@@ -44,6 +44,10 @@ enum RunAction {
         case "mute":
             guard rest.count == 3 else { return fail(usage) }
             await manager.mute(target, packages: rest[2])
+        case "notification-pause":
+            await manager.pauseNotifications("lock", paused: true)
+            print(await manager.notificationStreamDevices().contains(target) ? "running" : "paused")
+            await manager.pauseNotifications("lock", paused: false)
         case "boot-simulator": await manager.simulatorAction(target, .boot)
         case "shutdown-simulator": await manager.simulatorAction(target, .shutDown)
         case "start-emulator": await manager.startEmulator(target)

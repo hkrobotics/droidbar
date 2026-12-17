@@ -25,6 +25,12 @@ extension DeviceManager {
         publish()
     }
 
+    public func pauseNotifications(_ reason: String, paused: Bool) {
+        if paused { notificationPauses.insert(reason) } else { notificationPauses.remove(reason) }
+        syncNotificationStreams()
+        publish()
+    }
+
     public func toggleNotifications(_ id: DeviceID) {
         change(id) { $0.notifications.toggle() }
         syncNotificationStreams()
@@ -37,7 +43,7 @@ extension DeviceManager {
     func syncNotificationStreams() {
         guard env.allowsChanges, let adb = tools.url(.adb) else { return }
         var wanted: [DeviceID: String] = [:]
-        for device in configManager.config.devices where device.notifications {
+        for device in configManager.config.devices where device.notifications && notificationPauses.isEmpty {
             if let serial = adbSerial(for: .device(device.id)) { wanted[device.id] = serial }
         }
         for (id, current) in notificationStreams where wanted[id] != current.adbSerial || !current.stream.isRunning {

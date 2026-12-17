@@ -209,3 +209,7 @@ After the Pinned Port probe, try adb mdns services entries for the same IP and c
 ### Notification filters
 
 Mute a comma-separated list of packages per Device before scheduling any read. Older configs decode to an empty list. Batch events for two seconds without blocking logcat. mute <id> <packages> replaces the list.
+
+### Lock and sleep
+
+Keep independent sleep and screen lock flags. Stop streams while either is active and reconcile on wake and unlock. notification-pause <id> checks stream suspension.

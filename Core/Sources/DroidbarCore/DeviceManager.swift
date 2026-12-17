@@ -111,6 +111,7 @@ public actor DeviceManager {
     /// `scrcpy --otg` processes by Device, with whether Stop was chosen.
     var otgSessions: [DeviceID: OtgSession] = [:]
     /// The running `notification_enqueue` streams by Device.
+    var notificationPauses = Set<String>()
     var notificationStreams: [DeviceID: NotificationStream] = [:]
     /// Events waiting for the 400 ms pause before `dumpsys notification` is read, by Device.
     var pendingNotifications: [DeviceID: [NotificationEnqueue]] = [:]

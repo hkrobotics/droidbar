@@ -837,6 +837,12 @@ struct NotificationManagerTests {
         await manager.refresh()
         #expect(started.count == 1)
 
+        await manager.pauseNotifications("lock", paused: true)
+        await manager.pauseNotifications("sleep", paused: true)
+        await manager.pauseNotifications("lock", paused: false)
+        #expect(await manager.notificationStreamDevices().isEmpty)
+        await manager.pauseNotifications("sleep", paused: false)
+        #expect(started.count == 2)
         await manager.toggleNotifications("USB123")
         #expect(await manager.notificationStreamDevices().isEmpty)
         #expect(await manager.snapshot().devices.first?.notificationsStreaming == false)
