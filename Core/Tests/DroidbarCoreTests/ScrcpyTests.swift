@@ -63,4 +63,21 @@ struct ScrcpyTests {
             RunningScrcpy(pid: 106, adbSerial: nil),
         ])
     }
+
+    @Test func `the window opens at the given height unless the Profile sizes it`() {
+        var context = ScrcpyArguments.Context(nickname: "A", adbSerial: "S", recordingsFolder: "~/x")
+        context.windowHeight = 900
+        let plain = ScrcpyArguments.build(profile: Profile(name: "P", options: ["--max-size=1080"]),
+                                          overrides: MirrorOverrides(), context: context)
+        #expect(plain.contains("--window-height=900"))
+        for option in ["--window-height=400", "--window-width=300", "--fullscreen"] {
+            let sized = ScrcpyArguments.build(profile: Profile(name: "P", options: [option]),
+                                              overrides: MirrorOverrides(), context: context)
+            #expect(!sized.contains("--window-height=900"))
+            #expect(sized.contains(option))
+        }
+        context.windowHeight = nil
+        let none = ScrcpyArguments.build(profile: Profile(name: "P", options: []), overrides: MirrorOverrides(), context: context)
+        #expect(!none.contains { $0.hasPrefix("--window-height") })
+    }
 }

@@ -48,14 +48,15 @@ final class StatusMenu: NSMenu, NSMenuDelegate {
 
     private func rebuild(_ menu: NSMenu, with entries: [MenuEntry]) {
         menu.removeAllItems()
-        let tab = tabLocation(for: entries)
         for entry in entries {
             switch entry {
             case .separator:
                 menu.addItem(.separator())
+            case let .header(title):
+                menu.addItem(.sectionHeader(title: title))
             case let .item(model):
                 let item = NSMenuItem()
-                configure(item, with: model, tab: tab)
+                configure(item, with: model)
                 if let children = model.children {
                     let submenu = NSMenu(title: model.title)
                     submenu.autoenablesItems = false
@@ -68,29 +69,31 @@ final class StatusMenu: NSMenu, NSMenuDelegate {
     }
 
     private func update(_ menu: NSMenu, with entries: [MenuEntry]) {
-        let tab = tabLocation(for: entries)
         for (item, entry) in zip(menu.items, entries) {
-            guard case let .item(model) = entry else { continue }
-            configure(item, with: model, tab: tab)
-            if let children = model.children, let submenu = item.submenu {
-                submenu.title = model.title
-                update(submenu, with: children)
+            switch entry {
+            case .separator:
+                continue
+            case let .header(title):
+                if item.title != title { item.title = title }
+            case let .item(model):
+                configure(item, with: model)
+                if let children = model.children, let submenu = item.submenu {
+                    submenu.title = model.title
+                    update(submenu, with: children)
+                }
             }
         }
     }
 
-    private func configure(_ item: NSMenuItem, with model: MenuItemModel, tab: CGFloat) {
-        if let detail = model.detail {
-            item.attributedTitle = Self.title(model.title, detail: detail, tab: tab, bold: model.bold)
-        } else if model.bold {
-            item.attributedTitle = NSAttributedString(string: model.title, attributes: [.font: NSFont.boldSystemFont(ofSize: NSFont.systemFontSize)])
-        } else {
-            item.attributedTitle = nil
-        }
+    private func configure(_ item: NSMenuItem, with model: MenuItemModel) {
         if item.title != model.title { item.title = model.title }
+        if #available(macOS 14.4, *) {
+            if item.subtitle != model.subtitle { item.subtitle = model.subtitle }
+        }
+        item.badge = model.detail.map { NSMenuItemBadge(string: $0) }
+        item.image = model.icon.flatMap(Self.image)
         item.state = model.checked ? .on : .off
         item.isEnabled = model.enabled
-        item.indentationLevel = model.indented ? 1 : 0
         if item.keyEquivalent != model.keyEquivalent { item.keyEquivalent = model.keyEquivalent }
         if let action = model.action {
             item.target = self
@@ -108,31 +111,31 @@ final class StatusMenu: NSMenu, NSMenuDelegate {
         onAction?(box.action)
     }
 
-    // MARK: Two-column titles
+    // MARK: Icons
 
-    private static var font: NSFont { NSFont.menuFont(ofSize: 0) }
+    private static var images: [MenuIcon: NSImage] = [:]
 
-    /// Puts every detail column in one menu at the same position.
-    private func tabLocation(for entries: [MenuEntry]) -> CGFloat {
-        let widths = entries.compactMap { entry -> CGFloat? in
-            guard case let .item(model) = entry, model.detail != nil else { return nil }
-            return (model.title as NSString).size(withAttributes: [.font: Self.font]).width
+    /// The SF Symbol for an icon, tinted, and cached: the same few icons are asked for on every refresh.
+    private static func image(_ icon: MenuIcon) -> NSImage? {
+        if let cached = images[icon] { return cached }
+        // "smartphone" is the platform-neutral phone; older systems only have "iphone".
+        let names = icon.symbol == "smartphone" ? ["smartphone", "iphone"] : [icon.symbol]
+        guard let symbol = names.lazy.compactMap({ NSImage(systemSymbolName: $0, accessibilityDescription: nil) }).first
+        else { return nil }
+        var configuration = NSImage.SymbolConfiguration(pointSize: icon.large ? 20 : 14, weight: .regular)
+        let color: NSColor? = switch icon.tint {
+        case .plain: nil
+        case .dim: .tertiaryLabelColor
+        case .green: .systemGreen
+        case .blue: .systemBlue
+        case .red: .systemRed
+        case .orange: .systemOrange
         }
-        return (widths.max() ?? 0) + 28
-    }
-
-    private static func title(_ title: String, detail: String, tab: CGFloat, bold: Bool) -> NSAttributedString {
-        let paragraph = NSMutableParagraphStyle()
-        paragraph.tabStops = [NSTextTab(textAlignment: .left, location: tab)]
-        let text = NSMutableAttributedString(string: title, attributes: [
-            .font: bold ? NSFont.boldSystemFont(ofSize: font.pointSize) : font,
-            .paragraphStyle: paragraph,
-        ])
-        text.append(NSAttributedString(string: "\t" + detail, attributes: [
-            .font: font,
-            .foregroundColor: NSColor.secondaryLabelColor,
-            .paragraphStyle: paragraph,
-        ]))
-        return text
+        if let color { configuration = configuration.applying(.init(paletteColors: [color])) }
+        let image = symbol.withSymbolConfiguration(configuration) ?? symbol
+        // An untinted symbol stays a template, so it follows the menu's text colour and highlight.
+        image.isTemplate = color == nil
+        images[icon] = image
+        return image
     }
 }

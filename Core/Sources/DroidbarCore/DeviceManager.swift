@@ -13,6 +13,8 @@ public actor DeviceManager {
         public var logDirectory: URL?
         /// False for `--dump-state`: look, but never connect, disconnect or change settings.
         public var allowsChanges: Bool
+        /// The starting height of a Mirroring window, in points.
+        public var mirrorWindowHeight: @Sendable () -> Int? = { MirrorWindow.defaultHeight() }
 
         public init(runner: any CommandRunning = ProcessRunner(), scanner: PortScanner = PortScanner(),
                     resolver: ToolResolver = ToolResolver(), logDirectory: URL? = nil, allowsChanges: Bool = true) {
@@ -482,7 +484,8 @@ public actor DeviceManager {
                 recording: Bool, restartAttempt: Int) -> Bool {
         guard sessions[target] == nil, let adb = tools.url(.adb), let scrcpy = tools.url(.scrcpy) else { return false }
         let config = configManager.config
-        let context = ScrcpyArguments.Context(nickname: name, adbSerial: adbSerial, recordingsFolder: config.recordingsFolder)
+        let context = ScrcpyArguments.Context(nickname: name, adbSerial: adbSerial, recordingsFolder: config.recordingsFolder,
+                                              windowHeight: env.mirrorWindowHeight())
         let args = recording
             ? ScrcpyArguments.buildRecording(profile: profile, overrides: overrides, context: context,
                                              path: RecordingPath.make(folder: config.recordingsFolder, name: name))

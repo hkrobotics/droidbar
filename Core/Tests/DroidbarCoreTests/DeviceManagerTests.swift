@@ -167,16 +167,18 @@ struct MenuBuilderTests {
     @Test func `zero devices still offers adding one`() {
         let entries = MenuBuilder.build(snapshot())
         let t = titles(entries)
-        #expect(t.contains("No devices"))
-        #expect(t.contains("Add Device by IP…"))
-        #expect(t.contains("Scan Network…"))
+        #expect(t.contains("No devices yet"))
+        #expect(t.contains("Add Device…"))
+        #expect(t.contains("Scan Network"))
+        #expect(entries.first == .header("Devices"))
         #expect(t.last == "Quit Droidbar")
     }
 
     @Test func `a missing tool shows one install row`() {
-        let t = titles(MenuBuilder.build(snapshot(scrcpy: nil)))
-        #expect(t.first == Tool.scrcpy.installHint)
-        #expect(!t.contains(Tool.adb.installHint))
+        let entries = MenuBuilder.build(snapshot(scrcpy: nil))
+        guard case let .item(first) = entries[0] else { Issue.record("no warning row"); return }
+        #expect(first.subtitle == Tool.scrcpy.installHint)
+        #expect(!entries.contains { if case let .item(i) = $0 { i.subtitle == Tool.adb.installHint } else { false } })
     }
 
     @Test func `a status change keeps the shape, a new device does not`() {
@@ -186,6 +188,33 @@ struct MenuBuilderTests {
         #expect(a != b)
         #expect(MenuEntry.sameShape(a, b))
         #expect(!MenuEntry.sameShape(b, c))
+    }
+
+    @Test func `a Device row shows what it is doing and how it is reached`() {
+        var d = row("A", status: .connected)
+        d.route = .usb
+        #expect(MenuBuilder.statusLine(d) == "Connected · USB")
+        #expect(MenuBuilder.deviceIcon(d) == MenuIcon("smartphone", .green, large: true))
+        d.status = .mirroring
+        d.isRecording = true
+        #expect(MenuBuilder.statusLine(d) == "Recording · USB")
+        #expect(MenuBuilder.deviceIcon(d).tint == .red)
+        d.status = .pending
+        d.kind = .tv
+        d.address = "10.0.0.2:5555"
+        #expect(MenuBuilder.statusLine(d) == "Never connected · 10.0.0.2")
+        #expect(MenuBuilder.deviceIcon(d) == MenuIcon("tv", .dim, large: true))
+    }
+
+    @Test func `Mirror All turns into Stop All Mirroring once everything mirrors`() {
+        func action(_ devices: [DeviceRow]) -> MenuItemModel? {
+            for case let .item(i) in MenuBuilder.actionsSection(snapshot(devices: devices)) where i.title.contains("Mirror") { return i }
+            return nil
+        }
+        #expect(action([])?.enabled == false)
+        #expect(action([row("A", status: .connected)])?.action == .mirrorAll)
+        #expect(action([row("A", status: .mirroring), row("B", status: .connected)])?.action == .mirrorAll)
+        #expect(action([row("A", status: .mirroring)])?.action == .stopAllMirroring)
     }
 
     @Test func `sorting puts connected first, then recently used`() {

@@ -46,6 +46,7 @@ Per Device: serial (absent for a Pending Device), nickname, last IP, Kind overri
 
 - One scrcpy process per Device, started directly and not waited on. Several can run at once.
 - Arguments = the Device's default Profile, then its overrides, then `--window-title=<nickname>` and `--serial`.
+- The window opens at 80% of the main display's height (`--window-height`), unless the Profile sizes the window itself. scrcpy's own default is the video's pixel size, which is small on a Retina display.
 - Default Profiles (all editable in the config; the user will prune them):
 
 | Profile | Options |
@@ -67,22 +68,30 @@ Per Device: serial (absent for a Pending Device), nickname, last IP, Kind overri
 ## Menu
 
 ```
-Mojito            ● Mirroring        ▸
-Fire TV           ○ Not connected    ▸
-192.168.1.77      Pending            ▸
+DEVICES
+ 📱 Mojito                              ▸
+    Mirroring · Wireless debugging
+ 📺 Fire TV                             ▸
+    Never connected · 192.168.1.50
+VIRTUAL DEVICES
+ 📱 Medium_Phone            Running     ▸
+ 📱 iPhone 17 Pro                       ▸
+ ⋯  More Simulators                     ▸
 ──────────────
-Virtual Devices
-  Medium_Phone    ▶ Running          ▸
-  iPhone 17 Pro                      ▸
+ Mirror All   (Stop All Mirroring once everything mirrors)
+ Add Device…
+ Scan Network
 ──────────────
-Mirror All        Stop All Mirroring
-Add Device by IP…   Scan Network…
-──────────────
-Shared Port Reverses ▸   Settings…   Quit
+ Settings…  ⌘,
+ Quit Droidbar  ⌘Q
 ```
 
+- Every row has an SF Symbol. A Device row has two lines: its name, then what it is doing and how it is reached. Its icon is the Kind's symbol, tinted green when Connected, blue when Mirroring, red when recording, orange when it needs the user (pairing, or allowing debugging), and dimmed otherwise.
+- Short right-hand status ("Running", "Booted", the default Profile, the resolution) is a badge.
 - Devices: Connected first, then most recently used.
-- Device submenu: Connect/Disconnect, Screenshot to Clipboard, Stop Mirroring, Mirror with ▸ each Profile (default marked), Record (Stop Recording while recording), the override checkmarks, Pinned Port, Auto-connect, Port Reverses, Custom Commands, Rename…, Pair…, Forget. Pair… is always listed (so a status change keeps the menu's shape) and enabled while the Device is not Connected.
+- Device submenu, in groups: the address line; Mirror (Stop Mirroring while Mirroring), Mirror With ▸, Record, Screenshot to Clipboard; "Mirroring Options" (Default Profile ▸, Resolution ▸, Audio, Always on Top, Turn Device Screen Off, Keep Device Awake); "Connection" (Connect or Disconnect, Pair…, Auto-connect, Pinned Port, Port Reverses ▸); then Custom Commands ▸, Rename…, Forget….
+- Rows that depend on status are one row whose title changes (Mirror / Stop Mirroring, Connect / Disconnect, Start / Stop), so a status change keeps the menu's shape and open submenus stay open.
+- The shared Port Reverse list is edited in Settings, not in the menu.
 - The menu is built from a snapshot and refreshed when it opens. Slow work (connect, Scan) runs off the main thread and updates the open menu in place; do not rebuild when nothing changed, because rebuilding closes open submenus.
 - Menu-bar icon: outlined when no Device is Connected, filled when one is, with a small dot while anything is Mirroring. Template images `MenuBarIdle`, `MenuBarConnected`, `MenuBarMirroring` from the asset catalog in `design/icon/Assets.xcassets` (which also holds `AppIcon`); SF Symbols stand in if one fails to load. A checkmark replaces the icon for 1.5 s after a Custom Command, screenshot or APK install succeeds.
 

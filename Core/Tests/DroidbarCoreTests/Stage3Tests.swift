@@ -285,7 +285,7 @@ struct Stage3MenuTests {
 
     @Test func `Settings replaces Open Config File, with command-comma`() {
         let entries = MenuBuilder.appSection(Snapshot.empty)
-        guard case let .item(settings) = entries[1] else { Issue.record("no item"); return }
+        guard case let .item(settings) = entries[0] else { Issue.record("no item"); return }
         #expect(settings.title == "Settings…")
         #expect(settings.action == .openSettings)
         #expect(settings.keyEquivalent == ",")

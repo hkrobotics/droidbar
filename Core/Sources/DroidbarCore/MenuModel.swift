@@ -48,47 +48,81 @@ public enum MenuAction: Hashable, Sendable {
     case stopEmulatorMirroring(String)
 }
 
+/// An SF Symbol shown before a menu row's title, with a meaning-carrying tint.
+public struct MenuIcon: Hashable, Sendable {
+    public enum Tint: Hashable, Sendable {
+        /// The menu's own text colour.
+        case plain
+        /// Dimmed: something idle or unavailable.
+        case dim
+        /// Connected or running.
+        case green
+        /// Mirroring.
+        case blue
+        /// Recording, or destructive.
+        case red
+        /// Needs the user's attention.
+        case orange
+    }
+
+    public var symbol: String
+    public var tint: Tint
+    /// Drawn bigger, for a two-line row that names a device.
+    public var large: Bool
+
+    public init(_ symbol: String, _ tint: Tint = .plain, large: Bool = false) {
+        self.symbol = symbol
+        self.tint = tint
+        self.large = large
+    }
+}
+
 /// One menu row, independent of AppKit.
 public struct MenuItemModel: Equatable, Sendable {
     public var title: String
-    /// Right-hand text, e.g. "● Mirroring".
+    /// A second, smaller line under the title.
+    public var subtitle: String?
+    /// Short right-hand text shown as a badge, e.g. "Running" or "1080".
     public var detail: String?
+    public var icon: MenuIcon?
     public var action: MenuAction?
     public var checked: Bool
     public var enabled: Bool
-    public var bold: Bool
-    public var indented: Bool
     public var children: [MenuEntry]?
     /// A key equivalent with ⌘ (for example "," for Settings…).
     public var keyEquivalent: String
 
-    public init(_ title: String, detail: String? = nil, action: MenuAction? = nil, checked: Bool = false,
-                enabled: Bool = true, bold: Bool = false, indented: Bool = false, children: [MenuEntry]? = nil,
-                keyEquivalent: String = "") {
-        self.keyEquivalent = keyEquivalent
+    public init(_ title: String, subtitle: String? = nil, detail: String? = nil, icon: MenuIcon? = nil,
+                action: MenuAction? = nil, checked: Bool = false, enabled: Bool = true,
+                children: [MenuEntry]? = nil, keyEquivalent: String = "") {
         self.title = title
+        self.subtitle = subtitle
         self.detail = detail
+        self.icon = icon
         self.action = action
         self.checked = checked
         self.enabled = enabled
-        self.bold = bold
-        self.indented = indented
         self.children = children
+        self.keyEquivalent = keyEquivalent
     }
 }
 
 public enum MenuEntry: Equatable, Sendable {
     case separator
+    /// A section title.
+    case header(String)
     case item(MenuItemModel)
 
     /// A disabled informational row.
-    public static func note(_ text: String) -> MenuEntry { .item(MenuItemModel(text, enabled: false)) }
+    public static func note(_ text: String, subtitle: String? = nil, icon: MenuIcon? = nil) -> MenuEntry {
+        .item(MenuItemModel(text, subtitle: subtitle, icon: icon, enabled: false))
+    }
 
     /// True when `other` has the same structure, so it can be applied to existing menu items in
     /// place without closing open submenus.
     public func hasSameShape(as other: MenuEntry) -> Bool {
         switch (self, other) {
-        case (.separator, .separator): return true
+        case (.separator, .separator), (.header, .header): return true
         case let (.item(a), .item(b)):
             switch (a.children, b.children) {
             case (nil, nil): return true
@@ -104,8 +138,11 @@ public enum MenuEntry: Equatable, Sendable {
     }
 }
 
-/// Builds the menu from a Snapshot. Each section is its own function so later stages can add
-/// sections (Virtual Devices) and Device submenu items (Pair…, Port Reverses, Custom Commands).
+/// Builds the menu from a Snapshot, one function per section.
+///
+/// Rows that come and go with a Device's status are kept as one row whose title changes
+/// ("Mirror" / "Stop Mirroring"), so a status change keeps the menu's shape and open submenus
+/// stay open.
 public enum MenuBuilder {
     public static func build(_ snapshot: Snapshot) -> [MenuEntry] {
         var sections: [[MenuEntry]] = []
@@ -116,110 +153,170 @@ public enum MenuBuilder {
         if !virtual.isEmpty { sections.append(virtual) }
         sections.append(actionsSection(snapshot))
         sections.append(appSection(snapshot))
-        return Array(sections.joined(separator: [MenuEntry.separator]))
+        // Headers already separate the sections they start.
+        var entries: [MenuEntry] = []
+        for section in sections {
+            if !entries.isEmpty, case .header? = section.first {} else if !entries.isEmpty { entries.append(.separator) }
+            entries += section
+        }
+        return entries
     }
+
+    static let warningIcon = MenuIcon("exclamationmark.triangle.fill", .orange)
 
     static func warningsSection(_ snapshot: Snapshot) -> [MenuEntry] {
         var rows: [MenuEntry] = []
-        if let problem = snapshot.configProblem { rows.append(.note("⚠︎ " + problem)) }
+        if let problem = snapshot.configProblem {
+            rows.append(.note("Config file has a problem", subtitle: problem, icon: warningIcon))
+        }
         for tool in [Tool.adb, .scrcpy] where !snapshot.has(tool) {
-            rows.append(.note(tool.installHint))
+            rows.append(.note("\(tool.rawValue) is missing", subtitle: tool.installHint, icon: warningIcon))
         }
         return rows
     }
 
+    // MARK: Devices
+
     static func devicesSection(_ snapshot: Snapshot) -> [MenuEntry] {
-        var rows: [MenuEntry] = []
+        var rows: [MenuEntry] = [.header("Devices")]
         if snapshot.devices.isEmpty {
-            rows.append(.note("No devices"))
+            rows.append(.note("No devices yet", subtitle: "Add one by IP, plug one in, or scan the network",
+                              icon: MenuIcon("smartphone", .dim, large: true)))
         }
         for device in snapshot.devices {
             rows.append(.item(MenuItemModel(
                 device.name,
-                detail: statusDetail(device),
+                subtitle: statusLine(device),
+                icon: deviceIcon(device),
                 action: snapshot.has(.adb) && device.isRemembered ? .primary(device.id) : nil,
                 enabled: snapshot.has(.adb),
                 children: deviceSubmenu(device, snapshot: snapshot)
             )))
         }
-        if let activity = snapshot.activity { rows.append(.note(activity)) }
-        if let message = snapshot.message { rows.append(.note(message)) }
+        if let activity = snapshot.activity {
+            rows.append(.note(activity, icon: MenuIcon("dot.radiowaves.left.and.right", .dim)))
+        }
+        if let message = snapshot.message { rows.append(.note(message, icon: warningIcon)) }
         return rows
     }
 
-    static func statusDetail(_ device: DeviceRow) -> String {
-        switch device.status {
-        case .mirroring: device.isRecording ? "● Recording" : "● " + device.statusText
-        case .connected: "● " + device.statusText
-        case .pending: device.statusText
-        default: "○ " + device.statusText
+    /// The Kind's symbol, tinted by what the Device is doing.
+    static func deviceIcon(_ device: DeviceRow) -> MenuIcon {
+        let symbol = device.kind == .tv ? "tv" : "smartphone"
+        let tint: MenuIcon.Tint = switch device.status {
+        case .mirroring: device.isRecording ? .red : .blue
+        case .connected: .green
+        case .unauthorized, .notPaired: .orange
+        case .connecting, .offline, .notConnected, .pending: .dim
         }
+        return MenuIcon(symbol, tint, large: true)
+    }
+
+    /// The line under a Device's name: what it is doing, then how it is reached.
+    static func statusLine(_ device: DeviceRow) -> String {
+        let ip = device.address.map { AdbParser.splitAddress($0)?.0 ?? $0 }
+        let state: String = switch device.status {
+        case .mirroring: device.isStopping ? "Stopping" : device.isRecording ? "Recording" : "Mirroring"
+        case .connected: "Connected"
+        case .connecting: "Connecting…"
+        case .unauthorized: "Allow debugging on the device"
+        case .notPaired: "Needs pairing"
+        case .offline: "Offline"
+        case .notConnected: "Not connected"
+        case .pending: "Never connected"
+        }
+        let via: String? = device.status.isConnected ? device.route?.label : ip
+        return [state, via].compactMap { $0 }.joined(separator: " · ")
     }
 
     public static func deviceSubmenu(_ device: DeviceRow, snapshot: Snapshot) -> [MenuEntry] {
         let id = device.id
         let adb = snapshot.has(.adb)
         let scrcpy = snapshot.has(.scrcpy)
+        let connected = device.status.isConnected
+        let mirroring = device.status == .mirroring
         var rows: [MenuEntry] = []
 
-        // Connection
         var info = [device.address ?? device.adbSerial, device.serial.map { "Serial \($0)" }].compactMap { $0 }
         if !device.isRemembered { info.append("Not remembered yet") }
         if !info.isEmpty { rows.append(.note(info.joined(separator: " · "))) }
-        if device.status.isConnected || device.status == .unauthorized || device.status == .offline {
+
+        if device.isRemembered {
+            // One row for Mirror and Stop Mirroring.
+            if mirroring, !device.isRecording {
+                rows.append(.item(MenuItemModel(device.isStopping ? "Stopping…" : "Stop Mirroring",
+                                                icon: MenuIcon("stop.fill"), action: .stopMirroring(id),
+                                                enabled: !device.isStopping)))
+            } else {
+                rows.append(.item(MenuItemModel("Mirror", detail: device.defaultProfile,
+                                                icon: MenuIcon("rectangle.on.rectangle"), action: .primary(id),
+                                                enabled: scrcpy && adb && !mirroring && device.status != .connecting)))
+            }
+            let profileRows: [MenuEntry] = snapshot.profiles.map { name in
+                .item(MenuItemModel(name, action: .mirror(id, profile: name), checked: name == device.defaultProfile,
+                                    enabled: scrcpy && adb))
+            }
+            rows.append(.item(MenuItemModel("Mirror With", icon: MenuIcon("rectangle.stack"),
+                                            enabled: scrcpy && adb && !mirroring, children: profileRows)))
+            rows.append(recordItem(.device(id), recording: device.isRecording, stopping: device.isStopping,
+                                   canStart: scrcpy && adb && !mirroring && device.status != .connecting))
+        }
+        rows.append(.item(MenuItemModel("Screenshot to Clipboard", icon: MenuIcon("camera"),
+                                        action: .screenshot(.device(id)), enabled: adb && connected)))
+
+        if device.isRemembered {
+            rows.append(.header("Mirroring Options"))
+            let defaultRows: [MenuEntry] = snapshot.profiles.map { name in
+                .item(MenuItemModel(name, action: .setDefaultProfile(id, profile: name), checked: name == device.defaultProfile))
+            }
+            rows.append(.item(MenuItemModel("Default Profile", detail: device.defaultProfile,
+                                            icon: MenuIcon("star"), children: defaultRows)))
+            let o = device.overrides
+            var sizeRows: [MenuEntry] = [.item(MenuItemModel("Profile Default", action: .setMaxSize(id, nil), checked: o.maxSize == nil))]
+            sizeRows += MirrorOverrides.maxSizeChoices.map { size in
+                .item(MenuItemModel("\(size)p", action: .setMaxSize(id, size), checked: o.maxSize == size))
+            }
+            rows.append(.item(MenuItemModel("Resolution", detail: o.maxSize.map { "\($0)p" } ?? "Profile",
+                                            icon: MenuIcon("arrow.up.left.and.arrow.down.right"), children: sizeRows)))
+            rows.append(.item(MenuItemModel("Audio", icon: MenuIcon("speaker.wave.2"),
+                                            action: .toggleAudio(id), checked: o.audio)))
+            rows.append(.item(MenuItemModel("Always on Top", icon: MenuIcon("pin"),
+                                            action: .toggleAlwaysOnTop(id), checked: o.alwaysOnTop)))
+            rows.append(.item(MenuItemModel("Turn Device Screen Off", icon: MenuIcon("moon"),
+                                            action: .toggleScreenOff(id), checked: o.screenOff)))
+            rows.append(.item(MenuItemModel("Keep Device Awake", icon: MenuIcon("sun.max"),
+                                            action: .toggleStayAwake(id), checked: o.stayAwake)))
+        }
+
+        rows.append(.header("Connection"))
+        // One row for Connect and Disconnect.
+        if connected || device.status == .unauthorized || device.status == .offline {
             let usbOnly = device.route == .usb
             rows.append(.item(MenuItemModel(usbOnly ? "Connected by USB" : "Disconnect",
+                                            icon: MenuIcon(usbOnly ? "cable.connector" : "wifi.slash"),
                                             action: usbOnly ? nil : .disconnect(id), enabled: adb && !usbOnly)))
         } else {
-            rows.append(.item(MenuItemModel("Connect", action: .connect(id),
+            rows.append(.item(MenuItemModel(device.status == .connecting ? "Connecting…" : "Connect", icon: MenuIcon("wifi"),
+                                            action: .connect(id),
                                             enabled: adb && device.address != nil && device.status != .connecting)))
         }
-        rows.append(.item(MenuItemModel("Screenshot to Clipboard", action: .screenshot(.device(id)),
-                                        enabled: adb && device.status.isConnected)))
-
         guard device.isRemembered else { return rows }
 
-        // Mirroring
-        rows.append(.separator)
-        // Always present so a change of status keeps the menu's shape and open submenus stay open.
-        rows.append(.item(MenuItemModel(device.isStopping ? "Stopping…" : "Stop Mirroring", action: .stopMirroring(id),
-                                        enabled: device.status == .mirroring && !device.isStopping)))
-        let profileRows: [MenuEntry] = snapshot.profiles.map { name in
-            .item(MenuItemModel(name, action: .mirror(id, profile: name), checked: name == device.defaultProfile,
-                                enabled: scrcpy && adb))
-        }
-        let defaultRows: [MenuEntry] = snapshot.profiles.map { name in
-            .item(MenuItemModel(name, action: .setDefaultProfile(id, profile: name), checked: name == device.defaultProfile))
-        }
-        rows.append(.item(MenuItemModel("Mirror with", enabled: scrcpy && adb, children: profileRows)))
-        rows.append(recordItem(.device(id), recording: device.isRecording, stopping: device.isStopping,
-                               canStart: scrcpy && adb && device.status != .mirroring && device.status != .connecting))
-        rows.append(.item(MenuItemModel("Default Profile", children: defaultRows)))
-
-        let o = device.overrides
-        var sizeRows: [MenuEntry] = [.item(MenuItemModel("Profile default", action: .setMaxSize(id, nil), checked: o.maxSize == nil))]
-        sizeRows += MirrorOverrides.maxSizeChoices.map { size in
-            .item(MenuItemModel("\(size)", action: .setMaxSize(id, size), checked: o.maxSize == size))
-        }
-        rows.append(.item(MenuItemModel("Resolution Cap", detail: o.maxSize.map(String.init), children: sizeRows)))
-        rows.append(.item(MenuItemModel("Audio", action: .toggleAudio(id), checked: o.audio)))
-        rows.append(.item(MenuItemModel("Always on Top", action: .toggleAlwaysOnTop(id), checked: o.alwaysOnTop)))
-        rows.append(.item(MenuItemModel("Screen Off", action: .toggleScreenOff(id), checked: o.screenOff)))
-        rows.append(.item(MenuItemModel("Stay Awake", action: .toggleStayAwake(id), checked: o.stayAwake)))
-
-        // Device settings
-        rows.append(.separator)
-        if !device.isPending {
-            rows.append(.item(MenuItemModel("Pinned Port", action: .togglePinnedPort(id), checked: device.pinnedPort)))
-        }
-        rows.append(.item(MenuItemModel("Auto-connect", action: .toggleAutoConnect(id), checked: device.autoConnect)))
-        rows.append(portReversesItem(device.portReverses, owner: id, canAdd: true))
-        if let commands = customCommandsItem(snapshot, .device(id)) { rows.append(commands) }
-        rows.append(.separator)
-        rows.append(.item(MenuItemModel("Rename…", action: .rename(id))))
         // Always present so a change of status keeps the shape; a Connected Device needs no pairing.
-        rows.append(.item(MenuItemModel("Pair…", action: .pair(id), enabled: adb && !device.status.isConnected)))
-        rows.append(.item(MenuItemModel("Forget", action: .forget(id))))
+        rows.append(.item(MenuItemModel("Pair…", icon: MenuIcon("link"), action: .pair(id), enabled: adb && !connected)))
+        rows.append(.item(MenuItemModel("Auto-connect", icon: MenuIcon("bolt"),
+                                        action: .toggleAutoConnect(id), checked: device.autoConnect)))
+        if !device.isPending {
+            rows.append(.item(MenuItemModel("Pinned Port", subtitle: "Stay reachable on port 5555 until it restarts",
+                                            icon: MenuIcon("mappin"),
+                                            action: .togglePinnedPort(id), checked: device.pinnedPort)))
+        }
+        rows.append(portReversesItem(device.portReverses, owner: id, canAdd: true))
+
+        rows.append(.separator)
+        if let commands = customCommandsItem(snapshot, .device(id)) { rows.append(commands) }
+        rows.append(.item(MenuItemModel("Rename…", icon: MenuIcon("pencil"), action: .rename(id))))
+        rows.append(.item(MenuItemModel("Forget…", icon: MenuIcon("trash"), action: .forget(id))))
         return rows
     }
 
@@ -227,33 +324,40 @@ public enum MenuBuilder {
     /// scrcpy may take a while to finish the file after Stop, so the row says so meanwhile.
     static func recordItem(_ target: AndroidTarget, recording: Bool, stopping: Bool, canStart: Bool) -> MenuEntry {
         switch (recording, stopping) {
-        case (true, true): .item(MenuItemModel("Finishing Recording…", enabled: false))
-        case (true, false): .item(MenuItemModel("Stop Recording", detail: "● REC", action: .stopRecording(target)))
-        default: .item(MenuItemModel("Record", action: .record(target), enabled: canStart))
+        case (true, true):
+            .item(MenuItemModel("Finishing Recording…", icon: MenuIcon("record.circle", .dim), enabled: false))
+        case (true, false):
+            .item(MenuItemModel("Stop Recording", detail: "REC", icon: MenuIcon("stop.circle.fill", .red),
+                                action: .stopRecording(target)))
+        default:
+            .item(MenuItemModel("Record", icon: MenuIcon("record.circle"), action: .record(target), enabled: canStart))
         }
     }
 
     /// "Port Reverses ▸": each wanted or active reverse, checked when active. A Device's own
-    /// entries are removed by clicking them; shared ones are edited from the bottom section.
+    /// entries are removed by clicking them; shared ones are edited in Settings.
     static func portReversesItem(_ reverses: [PortReverseRow], owner: DeviceID?, canAdd: Bool) -> MenuEntry {
         var children: [MenuEntry] = reverses.map { r in
             let removable = r.source == .device && owner != nil
-            let detail: String = switch r.source {
-            case .shared: "shared"
-            case .device: "this device"
-            case .other: "set elsewhere"
+            let subtitle: String = switch r.source {
+            case .shared: "Shared with every device"
+            case .device: "This device only. Click to remove"
+            case .other: "Set outside Droidbar"
             }
-            return .item(MenuItemModel(r.title, detail: detail,
+            return .item(MenuItemModel(r.title, subtitle: subtitle,
                                        action: removable ? .removePortReverse(owner, port: r.devicePort) : nil,
                                        checked: r.active, enabled: removable))
         }
-        if children.isEmpty { children.append(.note("None")) }
+        if children.isEmpty {
+            children.append(.note("None", subtitle: "A port on the device that reaches the same port on this Mac"))
+        }
         if canAdd {
             children.append(.separator)
-            children.append(.item(MenuItemModel("Add Port…", action: .addPortReverse(owner))))
+            children.append(.item(MenuItemModel("Add Port…", icon: MenuIcon("plus"), action: .addPortReverse(owner))))
         }
         let active = reverses.filter(\.active).count
-        return .item(MenuItemModel("Port Reverses", detail: active > 0 ? "\(active)" : nil, children: children))
+        return .item(MenuItemModel("Port Reverses", detail: active > 0 ? "\(active)" : nil,
+                                   icon: MenuIcon("arrow.left.arrow.right"), children: children))
     }
 
     /// "Custom Commands ▸" with the commands whose target matches, or nil when none do.
@@ -263,40 +367,41 @@ public enum MenuBuilder {
         let children: [MenuEntry] = indices.map { i in
             .item(MenuItemModel(snapshot.customCommands[i].name, action: .runCustomCommand(index: i, subject)))
         }
-        return .item(MenuItemModel("Custom Commands", children: children))
+        return .item(MenuItemModel("Custom Commands", icon: MenuIcon("terminal"), children: children))
     }
 
     // MARK: Virtual Devices
 
-    /// The "Virtual Devices" header, emulators, recent simulators and "More simulators ▸". A missing
+    /// The "Virtual Devices" header, emulators, recent simulators and "More Simulators ▸". A missing
     /// emulator or Xcode becomes one disabled hint row instead of its part.
     static func virtualDevicesSection(_ snapshot: Snapshot) -> [MenuEntry] {
         var rows: [MenuEntry] = []
         if snapshot.has(.emulator) {
             rows += snapshot.emulators.map { emulatorRow($0, snapshot: snapshot) }
         } else {
-            rows.append(.item(MenuItemModel(Tool.emulator.installHint, enabled: false, indented: true)))
+            rows.append(.note("Android emulator is missing", subtitle: Tool.emulator.installHint,
+                              icon: MenuIcon("smartphone", .dim)))
         }
         switch snapshot.simulatorsAvailable {
         case true?:
             let (recent, more) = SimulatorList.split(snapshot.simulators)
-            rows += recent.map { simulatorRow($0, snapshot: snapshot, indented: true) }
+            rows += recent.map { simulatorRow($0, snapshot: snapshot) }
             if !more.isEmpty {
                 var children: [MenuEntry] = []
                 for group in more {
-                    children.append(.note(group.runtime))
-                    children += group.simulators.map { simulatorRow($0, snapshot: snapshot, indented: true) }
+                    children.append(.header(group.runtime))
+                    children += group.simulators.map { simulatorRow($0, snapshot: snapshot) }
                 }
-                rows.append(.item(MenuItemModel("More simulators", indented: true, children: children)))
+                rows.append(.item(MenuItemModel("More Simulators", icon: MenuIcon("ellipsis.circle", .dim), children: children)))
             }
         case false?:
-            rows.append(.item(MenuItemModel("iOS simulators need Xcode. Install it from the App Store",
-                                            enabled: false, indented: true)))
+            rows.append(.note("iOS simulators need Xcode", subtitle: "Install it from the App Store",
+                              icon: MenuIcon("iphone", .dim)))
         case nil:
             break
         }
         guard !rows.isEmpty else { return [] }
-        return [.note("Virtual Devices")] + rows
+        return [.header("Virtual Devices")] + rows
     }
 
     static func emulatorRow(_ emulator: EmulatorRow, snapshot: Snapshot) -> MenuEntry {
@@ -304,74 +409,99 @@ public enum MenuBuilder {
         let stopped = emulator.status == .stopped
         let running = emulator.status == .running
         let adb = snapshot.has(.adb)
+        let canMirror = running && adb && snapshot.has(.scrcpy)
         var children: [MenuEntry] = [
             .note(["Android emulator", emulator.adbSerial].compactMap { $0 }.joined(separator: " · ")),
-            .item(MenuItemModel("Start", action: .startEmulator(name, .normal), enabled: stopped)),
-            .item(MenuItemModel("Cold Boot", action: .startEmulator(name, .coldBoot), enabled: stopped)),
-            .item(MenuItemModel("Stop", action: .stopEmulator(name), enabled: running && adb)),
-            .separator,
-            .item(MenuItemModel("Mirror", action: .mirrorEmulator(name),
-                                enabled: running && adb && snapshot.has(.scrcpy) && !emulator.isMirroring)),
-            .item(MenuItemModel(emulator.isStopping ? "Stopping…" : "Stop Mirroring", action: .stopEmulatorMirroring(name),
-                                enabled: emulator.isMirroring && !emulator.isStopping)),
-            recordItem(.emulator(name), recording: emulator.isRecording, stopping: emulator.isStopping,
-                       canStart: running && adb && snapshot.has(.scrcpy) && !emulator.isMirroring),
-            .item(MenuItemModel("Screenshot to Clipboard", action: .screenshot(.emulator(name)), enabled: running && adb)),
-            .separator,
-            portReversesItem(emulator.portReverses, owner: nil, canAdd: false),
         ]
-        if let commands = customCommandsItem(snapshot, .emulator(name)) { children.append(commands) }
-        children += [.separator, .item(MenuItemModel("Wipe Data…", action: .startEmulator(name, .wipeData), enabled: stopped))]
-        let detail: String? = switch emulator.status {
-        case .running: emulator.isRecording ? "● Recording" : emulator.isMirroring ? "● Mirroring" : "▶ Running"
-        case .stopped: nil
-        default: emulator.status.label
+        // One row for Start and Stop.
+        if stopped {
+            children.append(.item(MenuItemModel("Start", icon: MenuIcon("play.fill"), action: .startEmulator(name, .normal))))
+        } else {
+            children.append(.item(MenuItemModel(running ? "Stop" : emulator.status.label, icon: MenuIcon("stop.fill"),
+                                                action: .stopEmulator(name), enabled: running && adb)))
         }
-        return .item(MenuItemModel(name, detail: detail, indented: true, children: children))
+        children.append(.item(MenuItemModel("Cold Boot", subtitle: "Start without the saved state",
+                                            icon: MenuIcon("snowflake"), action: .startEmulator(name, .coldBoot), enabled: stopped)))
+        children.append(.separator)
+        if emulator.isMirroring, !emulator.isRecording {
+            children.append(.item(MenuItemModel(emulator.isStopping ? "Stopping…" : "Stop Mirroring", icon: MenuIcon("stop.fill"),
+                                                action: .stopEmulatorMirroring(name), enabled: !emulator.isStopping)))
+        } else {
+            children.append(.item(MenuItemModel("Mirror", icon: MenuIcon("rectangle.on.rectangle"),
+                                                action: .mirrorEmulator(name), enabled: canMirror && !emulator.isMirroring)))
+        }
+        children.append(recordItem(.emulator(name), recording: emulator.isRecording, stopping: emulator.isStopping,
+                                   canStart: canMirror && !emulator.isMirroring))
+        children.append(.item(MenuItemModel("Screenshot to Clipboard", icon: MenuIcon("camera"),
+                                            action: .screenshot(.emulator(name)), enabled: running && adb)))
+        children.append(.separator)
+        children.append(portReversesItem(emulator.portReverses, owner: nil, canAdd: false))
+        if let commands = customCommandsItem(snapshot, .emulator(name)) { children.append(commands) }
+        children += [.separator, .item(MenuItemModel("Wipe Data…", icon: MenuIcon("trash"),
+                                                     action: .startEmulator(name, .wipeData), enabled: stopped))]
+        let (detail, tint): (String?, MenuIcon.Tint) = switch emulator.status {
+        case .running: emulator.isRecording ? ("Recording", .red) : emulator.isMirroring ? ("Mirroring", .blue) : ("Running", .green)
+        case .stopped: (nil, .plain)
+        default: (emulator.status.label, .dim)
+        }
+        return .item(MenuItemModel(name, detail: detail, icon: MenuIcon("smartphone", tint), children: children))
     }
 
-    static func simulatorRow(_ sim: SimulatorRow, snapshot: Snapshot, indented: Bool) -> MenuEntry {
-        let udid = sim.udid
-        var children: [MenuEntry] = [
-            .note("\(sim.runtime) · \(sim.state)"),
-            .item(MenuItemModel("Boot", action: .simulator(udid, .boot), enabled: sim.isShutdown)),
-            .item(MenuItemModel("Shut Down", action: .simulator(udid, .shutDown), enabled: sim.isBooted)),
-            .item(MenuItemModel("Open Simulator", action: .simulator(udid, .open))),
-            .item(MenuItemModel("Copy UDID", action: .copyUDID(udid))),
-        ]
-        if let commands = customCommandsItem(snapshot, .simulator(udid)) { children.append(commands) }
-        children += [.separator, .item(MenuItemModel("Erase…", action: .simulator(udid, .erase), enabled: sim.isShutdown))]
-        let detail: String? = sim.isBooted ? "▶ Booted" : sim.isShutdown ? nil : sim.state + "…"
-        return .item(MenuItemModel(sim.name, detail: detail, indented: indented, children: children))
+    /// The symbol for a simulator, from its name.
+    static func simulatorSymbol(_ name: String) -> String {
+        let lower = name.lowercased()
+        if lower.contains("ipad") { return "ipad" }
+        if lower.contains("watch") { return "applewatch" }
+        if lower.contains("apple tv") { return "appletv" }
+        if lower.contains("vision") { return "visionpro" }
+        return "iphone"
     }
+
+    static func simulatorRow(_ sim: SimulatorRow, snapshot: Snapshot) -> MenuEntry {
+        let udid = sim.udid
+        var children: [MenuEntry] = [.note("\(sim.runtime) · \(sim.state)")]
+        // One row for Boot and Shut Down.
+        if sim.isBooted {
+            children.append(.item(MenuItemModel("Shut Down", icon: MenuIcon("stop.fill"), action: .simulator(udid, .shutDown))))
+        } else {
+            children.append(.item(MenuItemModel(sim.isShutdown ? "Boot" : sim.state + "…", icon: MenuIcon("play.fill"),
+                                                action: .simulator(udid, .boot), enabled: sim.isShutdown)))
+        }
+        children.append(.item(MenuItemModel("Open Simulator", icon: MenuIcon("macwindow"), action: .simulator(udid, .open))))
+        children.append(.item(MenuItemModel("Copy UDID", icon: MenuIcon("doc.on.doc"), action: .copyUDID(udid))))
+        if let commands = customCommandsItem(snapshot, .simulator(udid)) { children.append(commands) }
+        children += [.separator, .item(MenuItemModel("Erase…", icon: MenuIcon("trash"),
+                                                     action: .simulator(udid, .erase), enabled: sim.isShutdown))]
+        let (detail, tint): (String?, MenuIcon.Tint) =
+            sim.isBooted ? ("Booted", .green) : sim.isShutdown ? (nil, .plain) : (sim.state, .dim)
+        return .item(MenuItemModel(sim.name, detail: detail, icon: MenuIcon(simulatorSymbol(sim.name), tint), children: children))
+    }
+
+    // MARK: Bottom sections
 
     static func actionsSection(_ snapshot: Snapshot) -> [MenuEntry] {
         let canMirror = snapshot.has(.adb) && snapshot.has(.scrcpy)
-        let connectedNotMirroring = snapshot.devices.contains { $0.status == .connected && $0.isRemembered }
+        let idle = snapshot.devices.contains { $0.status == .connected && $0.isRemembered }
+        // One row: Mirror All while a Connected Device is not Mirroring, otherwise Stop All Mirroring.
+        let mirrorRow: MenuEntry = if !idle, snapshot.anyMirroring {
+            .item(MenuItemModel("Stop All Mirroring", icon: MenuIcon("stop.fill"), action: .stopAllMirroring))
+        } else {
+            .item(MenuItemModel("Mirror All", icon: MenuIcon("rectangle.on.rectangle"), action: .mirrorAll,
+                                enabled: canMirror && idle))
+        }
+        let scanning = snapshot.activity != nil
         return [
-            .item(MenuItemModel("Mirror All", action: .mirrorAll, enabled: canMirror && connectedNotMirroring)),
-            .item(MenuItemModel("Stop All Mirroring", action: .stopAllMirroring, enabled: snapshot.anyMirroring)),
-            .item(MenuItemModel("Add Device by IP…", action: .addDeviceByIP)),
-            .item(MenuItemModel("Scan Network…", action: .scanNetwork, enabled: snapshot.has(.adb) && snapshot.activity == nil)),
+            mirrorRow,
+            .item(MenuItemModel("Add Device…", icon: MenuIcon("plus"), action: .addDeviceByIP)),
+            .item(MenuItemModel(scanning ? "Scanning…" : "Scan Network", icon: MenuIcon("dot.radiowaves.left.and.right"),
+                                action: .scanNetwork, enabled: snapshot.has(.adb) && !scanning)),
         ]
     }
 
     static func appSection(_ snapshot: Snapshot) -> [MenuEntry] {
         [
-            sharedPortReversesItem(snapshot),
-            .item(MenuItemModel("Settings…", action: .openSettings, keyEquivalent: ",")),
-            .item(MenuItemModel("Quit Droidbar", action: .quit)),
+            .item(MenuItemModel("Settings…", icon: MenuIcon("gearshape"), action: .openSettings, keyEquivalent: ",")),
+            .item(MenuItemModel("Quit Droidbar", icon: MenuIcon("power"), action: .quit, keyEquivalent: "q")),
         ]
-    }
-
-    /// "Shared Port Reverses ▸": click a port to remove it, or add one.
-    static func sharedPortReversesItem(_ snapshot: Snapshot) -> MenuEntry {
-        var children: [MenuEntry] = snapshot.sharedPortReverses.map { port in
-            .item(MenuItemModel("tcp:\(port)", detail: "click to remove", action: .removePortReverse(nil, port: port), checked: true))
-        }
-        if children.isEmpty { children.append(.note("None. Applied to every Device and running emulator")) }
-        children.append(.separator)
-        children.append(.item(MenuItemModel("Add Shared Port Reverse…", action: .addPortReverse(nil))))
-        return .item(MenuItemModel("Shared Port Reverses", children: children))
     }
 }

@@ -34,8 +34,8 @@ targets:
       properties:
         CFBundleName: Droidbar
         CFBundleDisplayName: Droidbar
-        CFBundleShortVersionString: "0.1.1"
-        CFBundleVersion: "2"
+        CFBundleShortVersionString: "0.1.2"
+        CFBundleVersion: "3"
         LSUIElement: true
         LSMinimumSystemVersion: "14.0"
         NSHumanReadableCopyright: ""

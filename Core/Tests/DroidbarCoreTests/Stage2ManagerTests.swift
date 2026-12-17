@@ -195,31 +195,34 @@ struct Stage2MenuTests {
 
     @Test func `the Virtual Devices section follows the spec layout`() throws {
         let entries = MenuBuilder.build(snapshot())
-        let t = titles(entries)
-        let header = try #require(t.firstIndex(of: "Virtual Devices"))
-        #expect(Array(t[header...].prefix(6)) == ["Virtual Devices", "Medium_Phone", "iPhone Air", "iPad Pro 11-inch (M5)",
-                                                   "iPhone 18 Pro", "More simulators"])
+        let header = try #require(entries.firstIndex(of: .header("Virtual Devices")))
+        #expect(titles(Array(entries[header...])).prefix(5) == ["Medium_Phone", "iPhone Air", "iPad Pro 11-inch (M5)",
+                                                                 "iPhone 18 Pro", "More Simulators"])
         let emulator = try #require(item(entries, "Medium_Phone"))
-        #expect(emulator.detail == "▶ Running")
-        #expect(emulator.indented)
+        #expect(emulator.detail == "Running")
+        #expect(emulator.icon == MenuIcon("smartphone", .green))
         let actions = titles(emulator.children ?? [])
-        #expect(actions.contains("Start") && actions.contains("Cold Boot") && actions.contains("Stop") && actions.contains("Wipe Data…"))
+        // Start and Stop share one row; a running emulator shows Stop.
+        #expect(!actions.contains("Start") && actions.contains("Cold Boot") && actions.contains("Stop") && actions.contains("Wipe Data…"))
         #expect(!actions.contains("Pair…") && !actions.contains("Pinned Port"))
-        #expect(item(emulator.children ?? [], "Start")?.enabled == false)
+        #expect(item(emulator.children ?? [], "Cold Boot")?.enabled == false)
         #expect(item(emulator.children ?? [], "Stop")?.enabled == true)
 
-        let more = try #require(item(entries, "More simulators"))
-        #expect(titles(more.children ?? []) == ["iOS 26.0", "iPhone 16"])
+        let more = try #require(item(entries, "More Simulators"))
+        #expect(more.children?.first == .header("iOS 26.0"))
+        #expect(titles(more.children ?? []) == ["iPhone 16"])
+        #expect(item(entries, "iPad Pro 11-inch (M5)")?.icon?.symbol == "ipad")
         let booted = try #require(item(entries, "iPhone Air"))
-        #expect(booted.detail == "▶ Booted")
+        #expect(booted.detail == "Booted")
         #expect(titles(booted.children ?? []).contains("Copy UDID"))
         #expect(item(booted.children ?? [], "Erase…")?.enabled == false)
         #expect(item(booted.children ?? [], "Shut Down")?.action == .simulator("A-2", .shutDown))
     }
 
     @Test func `missing emulator or Xcode becomes one hint row each`() {
-        let t = titles(MenuBuilder.build(snapshot(emulator: false, simulators: false)))
-        #expect(t.contains(Tool.emulator.installHint))
+        let entries = MenuBuilder.build(snapshot(emulator: false, simulators: false))
+        let t = titles(entries)
+        #expect(item(entries, "Android emulator is missing")?.subtitle == Tool.emulator.installHint)
         #expect(t.contains { $0.hasPrefix("iOS simulators need Xcode") })
         #expect(!t.contains("Medium_Phone"))
         // Before simctl has answered, nothing is said about simulators.
@@ -264,12 +267,10 @@ struct Stage2MenuTests {
         #expect(reverses.detail == "1")
     }
 
-    @Test func `the shared list is edited from the bottom section`() throws {
+    @Test func `the shared list is edited in Settings, not in the menu`() {
         var s = snapshot()
         s.sharedPortReverses = [8081]
-        let shared = try #require(item(MenuBuilder.build(s), "Shared Port Reverses"))
-        #expect(item(shared.children ?? [], "tcp:8081")?.action == .removePortReverse(nil, port: 8081))
-        #expect(item(shared.children ?? [], "Add Shared Port Reverse…")?.action == .addPortReverse(nil))
+        #expect(item(MenuBuilder.build(s), "Shared Port Reverses") == nil)
     }
 
     @Test func `an emulator starting keeps the menu shape`() {

@@ -1,3 +1,4 @@
+import CoreGraphics
 import Foundation
 
 /// Builds scrcpy command lines: the Profile, then the Device's overrides, then title and serial.
@@ -9,8 +10,13 @@ public enum ScrcpyArguments {
         public var recordingsFolder: String
         public var date: Date
         public var homeDirectory: String
+        /// The window's starting height in points. Nil leaves it to scrcpy, which opens the
+        /// window at the video's pixel size: small on a Retina display.
+        public var windowHeight: Int?
 
-        public init(nickname: String, adbSerial: String, recordingsFolder: String, date: Date = Date(), homeDirectory: String = NSHomeDirectory()) {
+        public init(nickname: String, adbSerial: String, recordingsFolder: String, date: Date = Date(),
+                    homeDirectory: String = NSHomeDirectory(), windowHeight: Int? = nil) {
+            self.windowHeight = windowHeight
             self.nickname = nickname
             self.adbSerial = adbSerial
             self.recordingsFolder = recordingsFolder
@@ -36,6 +42,11 @@ public enum ScrcpyArguments {
         if overrides.screenOff { set(&args, "--turn-screen-off") }
         if overrides.stayAwake { set(&args, "--stay-awake") }
 
+        // A Profile that sizes or places the window itself is left alone.
+        let sizesWindow = args.contains { ["--window-height", "--window-width", "--fullscreen", "-f", "--no-window"].contains(String(key(of: $0))) }
+        if let height = context.windowHeight, !sizesWindow {
+            set(&args, "--window-height", value: String(height))
+        }
         set(&args, "--window-title", value: context.nickname)
         remove(&args, "-s")
         set(&args, "--serial", value: context.adbSerial)
@@ -120,5 +131,15 @@ public enum ScrcpyProcessParser {
             index += 1
         }
         return nil
+    }
+}
+
+/// The size a Mirroring window opens at.
+public enum MirrorWindow {
+    /// Most of the main display's height, in points, so a phone fills the screen top to bottom
+    /// with room left for the menu bar and Dock.
+    public static func defaultHeight() -> Int? {
+        let height = CGDisplayBounds(CGMainDisplayID()).height
+        return height > 0 ? Int(height * 0.8) : nil
     }
 }
