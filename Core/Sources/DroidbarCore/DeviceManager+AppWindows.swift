@@ -38,12 +38,18 @@ public enum AppListError: Error, Sendable, Equatable, CustomStringConvertible {
 // MARK: Apps and App Windows (stage 5)
 
 extension DeviceManager {
+    /// The target behind an id: a Device, or a running emulator written `emulator:<avd>`. App
+    /// Windows and the app list work for both; only Devices remember pinned and recent apps.
+    func appTarget(_ id: DeviceID) -> AndroidTarget {
+        id.hasPrefix("emulator:") ? .emulator(String(id.dropFirst("emulator:".count))) : .device(id)
+    }
+
     /// The Device's apps from `scrcpy --list-apps` (about 5 s), cached for the session. `refresh`
     /// reads them again.
     public func listApps(_ id: DeviceID, refresh: Bool = false) async -> Result<[AndroidApp], AppListError> {
         if !refresh, let cached = appLists[id] { return .success(cached) }
         guard let adb = tools.url(.adb), let scrcpy = tools.url(.scrcpy) else { return .failure(.noTools) }
-        guard let serial = adbSerial(for: .device(id)) else { return .failure(.notConnected(displayName(of: .device(id)))) }
+        guard let serial = adbSerial(for: appTarget(id)) else { return .failure(.notConnected(displayName(of: appTarget(id)))) }
         var environment = ProcessInfo.processInfo.environment
         environment["ADB"] = adb.path
         let result = await env.runner.run(scrcpy, AppListParser.arguments(adbSerial: serial), environment: environment,
@@ -83,13 +89,13 @@ extension DeviceManager {
         if configManager.config.device(id).map(isConnected) == false {
             await connect(id, userInitiated: true)
         }
-        guard let serial = adbSerial(for: .device(id)) else {
-            if message == nil { message = "\(displayName(of: .device(id))) is not connected" }
+        guard let serial = adbSerial(for: appTarget(id)) else {
+            if message == nil { message = "\(displayName(of: appTarget(id))) is not connected" }
             publish()
             return nil
         }
         let config = configManager.config
-        let deviceName = displayName(of: .device(id))
+        let deviceName = displayName(of: appTarget(id))
         let appName = package.map { name ?? appName(for: $0, on: id) }
         let title = AppWindow.title(appName: appName, deviceName: deviceName)
         let args = AppWindow.arguments(package: package, title: title, adbSerial: serial, size: env.appWindowSize(),

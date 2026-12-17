@@ -46,6 +46,8 @@ public actor DeviceManager {
         /// own part can be read for a failure reason.
         var logFile: URL?
         var logOffset: UInt64 = 0
+        /// No window (Listen): scrcpy then never notices SIGTERM, so Stop ends it with SIGKILL.
+        var windowless = false
     }
 
     let env: Environment
@@ -532,7 +534,8 @@ public actor DeviceManager {
             log.info("scrcpy \(pid) started with \(args.joined(separator: " "), privacy: .private)")
             track(pid: pid, for: target, session: MirrorSession(pid: pid, adbSerial: adbSerial, profile: profile.name,
                                                                 recordingPath: recordingPath, restartAttempt: restartAttempt,
-                                                                logFile: logFile, logOffset: logOffset))
+                                                                logFile: logFile, logOffset: logOffset,
+                                                                windowless: ScrcpyArguments.isWindowless(args)))
             eventHandler?(.sessionStarted(name: name, pid: pid, attempt: restartAttempt))
             return true
         } catch {
@@ -605,7 +608,25 @@ public actor DeviceManager {
         session.stopRequested = true
         sessions[target] = session
         kill(session.pid, SIGTERM)
+        if session.windowless {
+            // Measured with scrcpy 5.1 and `--no-video`: neither SIGTERM nor SIGINT ends it, since
+            // nothing wakes its event loop. With no window and no recording there is nothing to
+            // finish, and SIGKILL also ends its adb and server processes.
+            let pid = session.pid
+            Task { [weak self] in
+                try? await Task.sleep(for: Self.windowlessStopGrace)
+                await self?.forceStop(target, pid: pid)
+            }
+        }
         publish()
+    }
+
+    static let windowlessStopGrace: Duration = .seconds(2)
+
+    private func forceStop(_ target: AndroidTarget, pid: Int32) {
+        guard sessions[target]?.pid == pid else { return }
+        log.info("scrcpy \(pid) has no window and ignored SIGTERM; sending SIGKILL")
+        kill(pid, SIGKILL)
     }
 
     /// Ends every Mirroring session, App Window and keyboard-and-mouse session.

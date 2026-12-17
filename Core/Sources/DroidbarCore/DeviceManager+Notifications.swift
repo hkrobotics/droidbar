@@ -42,6 +42,15 @@ extension DeviceManager {
         }
     }
 
+    /// Starts a stream for a Device or a running emulator (`emulator:<avd>`) whatever its switch
+    /// says, for `--run-action watch-notifications`. The next refresh stops it again unless the
+    /// switch is on. Returns false when the target is not connected.
+    public func watchNotifications(_ id: DeviceID) -> Bool {
+        guard env.allowsChanges, let adb = tools.url(.adb), let serial = adbSerial(for: appTarget(id)) else { return false }
+        if notificationStreams[id] == nil { startNotificationStream(id, adbSerial: serial, adb: adb) }
+        return notificationStreams[id] != nil
+    }
+
     private func startNotificationStream(_ id: DeviceID, adbSerial: String, adb: URL) {
         let stream: LineStream
         do {
@@ -102,7 +111,7 @@ extension DeviceManager {
             return
         }
         let records = NotificationRecord.parse(result.stdout)
-        let deviceName = displayName(of: .device(id))
+        let deviceName = displayName(of: appTarget(id))
         // The last event per key wins: an app that posts and updates at once is shown once.
         var latest: [String: NotificationEnqueue] = [:]
         var order: [String] = []

@@ -61,6 +61,11 @@ public enum ScrcpyArguments {
         if value { set(&args, flag) } else { remove(&args, flag) }
     }
 
+    /// True when scrcpy opens no window (`--no-video`, `--no-window`, `-N`).
+    public static func isWindowless(_ arguments: [String]) -> Bool {
+        arguments.contains { ["--no-video", "--no-window", "-N"].contains(String(key(of: $0))) }
+    }
+
     /// The folder a `--record=` option writes into, so it can be created first.
     public static func recordingDirectory(in arguments: [String]) -> String? {
         guard let option = arguments.first(where: { $0.hasPrefix("--record=") }) else { return nil }

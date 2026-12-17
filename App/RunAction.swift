@@ -189,7 +189,9 @@ enum RunAction {
             // the package named with --show, so a check never prints anyone's messages.
             guard rest.count >= 3, let seconds = Double(rest[2]) else { return fail(usage) }
             let show = option("--show")
-            if await manager.snapshot().devices.first(where: { $0.id == target })?.notifications != true {
+            if target.hasPrefix("emulator:") {
+                _ = await manager.watchNotifications(target)
+            } else if await manager.snapshot().devices.first(where: { $0.id == target })?.notifications != true {
                 await manager.toggleNotifications(target)
             }
             guard await manager.notificationStreamDevices().contains(target) else {

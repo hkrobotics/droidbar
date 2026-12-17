@@ -54,6 +54,12 @@ struct PurposeProfileTests {
         }
     }
 
+    @Test func `Listen opens no window, so Stop has to end it differently`() {
+        #expect(ScrcpyArguments.isWindowless(Profile.defaults.first { $0.name == "Listen" }!.options))
+        #expect(!ScrcpyArguments.isWindowless(Profile.defaults.first { $0.name == "Camera" }!.options))
+        #expect(ScrcpyArguments.isWindowless(["--no-window", "--record=x.mp4"]))
+    }
+
     @Test func `a recording falls back to a Profile that shows the screen`() {
         #expect(Profile.defaults.first { $0.name == "Everyday" }!.showsScreen)
         #expect(!Profile.defaults.first { $0.name == "Listen" }!.showsScreen)
@@ -646,6 +652,15 @@ struct NotificationParsingTests {
         #expect(summary.isGroupSummary && !summary.isShowable)
         let both = try #require(NotificationEnqueue.parse("[1,2,a.mail,3,null,0,Notification(flags=0x210),0]"))
         #expect(!both.isShowable)
+    }
+
+    @Test func `Android 16 prints flags by name or in decimal`() throws {
+        let named = try #require(NotificationEnqueue.parse("[2000,1,com.android.shell,0,0|com.android.shell|g:Aggregate_AlertingSection,0,Notification(channel=x defaults=0 flags=LOCAL_ONLY|GROUP_SUMMARY|AUTOGROUP_SUMMARY color=0x0),0]"))
+        #expect(named.isGroupSummary && named.tag == "0|com.android.shell|g:Aggregate_AlertingSection")
+        let ongoing = try #require(NotificationEnqueue.parse("[1,2,a.b,3,null,0,Notification(flags=ONGOING_EVENT|NO_CLEAR),0]"))
+        #expect(ongoing.isOngoing)
+        let zero = try #require(NotificationEnqueue.parse("[2000,1,com.android.shell,2020,t,0,Notification(defaults=0 flags=0 color=0x0),0]"))
+        #expect(zero.flags == 0 && zero.isShowable)
     }
 
     @Test func `logcat arguments start at the given time`() {

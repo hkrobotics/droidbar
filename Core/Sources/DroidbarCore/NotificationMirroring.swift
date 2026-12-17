@@ -41,6 +41,23 @@ public struct NotificationEnqueue: Sendable, Equatable {
          "notification_enqueue:I", "*:S"]
     }
 
+    /// Flag names as Android 16 prints them (`flags=LOCAL_ONLY|GROUP_SUMMARY`); older versions
+    /// print hex (`flags=0xa`), and a zero may be printed as `0`.
+    static let flagNames: [String: Int] = [
+        "SHOW_LIGHTS": 0x1, "ONGOING_EVENT": 0x2, "INSISTENT": 0x4, "ONLY_ALERT_ONCE": 0x8, "AUTO_CANCEL": 0x10,
+        "NO_CLEAR": 0x20, "FOREGROUND_SERVICE": 0x40, "HIGH_PRIORITY": 0x80, "LOCAL_ONLY": 0x100, "GROUP_SUMMARY": 0x200,
+        "AUTOGROUP_SUMMARY": 0x400, "CAN_COLORIZE": 0x800, "BUBBLE": 0x1000, "NO_DISMISS": 0x2000,
+        "FSI_REQUESTED_BUT_DENIED": 0x4000, "USER_INITIATED_JOB": 0x8000,
+    ]
+
+    static func parseFlags(_ text: String) -> Int? {
+        if text.hasPrefix("0x") { return Int(text.dropFirst(2), radix: 16) }
+        if let decimal = Int(text) { return decimal }
+        let names = text.split(separator: "|")
+        guard !names.isEmpty, names.allSatisfy({ $0.allSatisfy { $0.isUppercase || $0 == "_" || $0.isNumber } }) else { return nil }
+        return names.reduce(0) { $0 | (flagNames[String($1)] ?? 0) }
+    }
+
     /// Parses a line of `logcat -b events` output, raw or with the usual time prefix:
     /// `[10361,5365,com.example.app,73001,some-tag,0,Notification(channel=x ... flags=0xa ...),0]`.
     /// Fields: uid, pid, package, id, tag, user, then the notification. A tag may contain commas.
@@ -59,7 +76,7 @@ public struct NotificationEnqueue: Sendable, Equatable {
         guard !package.isEmpty else { return nil }
         let tag = fields[4..<(fields.count - 1)].joined(separator: ",")
         let body = text[notification.upperBound...]
-        guard let flagsMatch = body.firstMatch(of: /\bflags=0x([0-9a-fA-F]+)/), let flags = Int(flagsMatch.1, radix: 16)
+        guard let flagsMatch = body.firstMatch(of: /\bflags=([A-Za-z0-9_|]+)/), let flags = parseFlags(String(flagsMatch.1))
         else { return nil }
         return NotificationEnqueue(uid: uid, package: package, id: id, tag: tag, user: user, flags: flags)
     }
