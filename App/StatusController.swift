@@ -238,7 +238,7 @@ final class StatusController {
             } else { value = NSPasteboard.general.string(forType: .string) }
             Task {
                 guard let value, await manager.send(id, kind: kind, value: value) else {
-                    notifier.notify(title: "Send to Device failed", body: "Check the connection and input. Text supports printable ASCII only.")
+                    notifier.notify(title: "Send to Device failed", body: "Check the connection and input. For text, focus an editable field that allows typing or pasting.")
                     return
                 }
             }

@@ -115,3 +115,11 @@ import Testing
     }
     #expect(NotificationStream.deadline(after: first + .seconds(3), lastLookup: first) == first + .milliseconds(3400))
 }
+
+@Test func privateUnicodeInput() async {
+    let fixture = "नमस्ते\n世界🙂"
+    #expect(DeviceManager.sendArguments("text", value: fixture) == nil)
+    let bytes = Data(fixture.utf8)
+    let check = "test \"$(wc -c)\" -eq \(bytes.count)"
+    #expect(await ProcessRunner().sendPrivateInput(bytes, to: URL(fileURLWithPath: "/bin/sh"), arguments: ["-c", check]))
+}

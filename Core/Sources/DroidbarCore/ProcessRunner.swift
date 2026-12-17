@@ -45,12 +45,15 @@ public struct DataProcessResult: Sendable, Equatable {
 
 /// Runs a command and waits for it. Abstracted so the device logic can be tested with canned output.
 public protocol CommandRunning: Sendable {
+    func sendPrivateInput(_ input: Data, to executable: URL, arguments: [String]) async -> Bool
     func run(_ executable: URL, _ arguments: [String], environment: [String: String]?, timeout: Duration) async -> ProcessResult
     /// Like `run`, but stdout is returned byte for byte.
     func runForData(_ executable: URL, _ arguments: [String], environment: [String: String]?, timeout: Duration) async -> DataProcessResult
 }
 
 extension CommandRunning {
+    public func sendPrivateInput(_ input: Data, to executable: URL, arguments: [String]) async -> Bool { false }
+
     public func run(_ executable: URL, _ arguments: [String], timeout: Duration = .seconds(10)) async -> ProcessResult {
         await run(executable, arguments, environment: nil, timeout: timeout)
     }
@@ -164,5 +167,44 @@ public struct ProcessRunner: CommandRunning {
         var stderr = (try? Data(contentsOf: errURL)).map { String(decoding: $0, as: UTF8.self) } ?? ""
         if status == -1, stderr.isEmpty { stderr = "could not launch \(executable.path)" }
         return DataProcessResult(exitCode: status, stdout: stdout, stderr: stderr, timedOut: timedOut.withLock { $0 })
+    }
+}
+
+extension ProcessRunner {
+    /// Keep clipboard data out of process arguments, logs and temporary output files.
+    public func sendPrivateInput(_ input: Data, to executable: URL, arguments: [String]) async -> Bool {
+        let process = Process()
+        let pipe = Pipe()
+        process.executableURL = executable
+        process.arguments = arguments
+        process.standardInput = pipe
+        process.standardError = FileHandle.nullDevice
+        process.standardOutput = FileHandle.nullDevice
+        guard !input.isEmpty else { return false }
+        let writer = pipe.fileHandleForWriting
+        let fd = writer.fileDescriptor
+        guard fcntl(fd, F_SETNOSIGPIPE, 1) == 0, fcntl(fd, F_SETFL, O_NONBLOCK) == 0,
+              (try? process.run()) != nil else { return false }
+        defer {
+            try? writer.close()
+            if process.isRunning { process.terminate() }
+        }
+        let deadline = ContinuousClock.now + .seconds(120)
+        var offset = 0
+        while process.isRunning && !Task.isCancelled && ContinuousClock.now < deadline {
+            if offset < input.count {
+                let count = input.withUnsafeBytes { bytes in
+                    write(fd, bytes.baseAddress!.advanced(by: offset), bytes.count - offset)
+                }
+                if count > 0 {
+                    offset += count
+                    if offset == input.count { try? writer.close() }
+                    continue
+                }
+                if errno != EAGAIN && errno != EINTR { return false }
+            }
+            try? await Task.sleep(for: .milliseconds(10))
+        }
+        return offset == input.count && !process.isRunning && process.terminationStatus == 0
     }
 }

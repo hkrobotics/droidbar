@@ -1,5 +1,8 @@
 package droidbar;
 
+import android.content.ClipData;
+import android.os.IBinder;
+import java.lang.reflect.Method;
 import android.content.Context;
 import android.content.pm.ApplicationInfo;
 import android.content.pm.PackageManager;
@@ -22,6 +25,19 @@ import java.io.PrintStream;
  */
 public final class AppIcons {
     public static void main(String[] args) throws Exception {
+        if ("clipboard".equals(args[0])) {
+            ByteArrayOutputStream bytes = new ByteArrayOutputStream();
+            byte[] buffer = new byte[8192];
+            int count;
+            while ((count = System.in.read(buffer)) != -1) bytes.write(buffer, 0, count);
+            try {
+                setClipboard(ClipData.newPlainText("", bytes.toString("UTF-8")));
+            } catch (Throwable unavailable) {
+                System.exit(1);
+            }
+            System.exit(0);
+            return;
+        }
         int size = Integer.parseInt(args[0]);
         PackageManager packages = context().getPackageManager();
         PrintStream out = new PrintStream(System.out, false, "UTF-8");
@@ -63,6 +79,32 @@ public final class AppIcons {
         bitmap.compress(Bitmap.CompressFormat.PNG, 100, png);
         bitmap.recycle();
         return png.toByteArray();
+    }
+
+    // Some ROMs attribute ClipboardManager calls to "android" even with a shell Context.
+    // Use the binder API with the shell package, current user and default display device.
+    private static void setClipboard(ClipData clip) throws Exception {
+        Object binder = Class.forName("android.os.ServiceManager")
+                .getMethod("getService", String.class).invoke(null, "clipboard");
+        Object service = Class.forName("android.content.IClipboard$Stub")
+                .getMethod("asInterface", IBinder.class).invoke(null, binder);
+        for (Method method : Class.forName("android.content.IClipboard").getMethods()) {
+            if (!method.getName().equals("setPrimaryClip")) continue;
+            Class<?>[] types = method.getParameterTypes();
+            Object[] args = new Object[types.length];
+            args[0] = clip;
+            args[1] = "com.android.shell";
+            int index = 2;
+            if (index < types.length && types[index] == String.class) index++; // attribution tag
+            if (index < types.length) {
+                args[index++] = Class.forName("android.app.ActivityManager").getMethod("getCurrentUser").invoke(null);
+            }
+            if (index < types.length) args[index++] = 0; // default device
+            if (index != types.length) continue;
+            method.invoke(service, args);
+            return;
+        }
+        throw new NoSuchMethodException();
     }
 
     /** A system Context, the way a shell-run tool gets one: there is no app to take it from. */

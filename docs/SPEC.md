@@ -241,7 +241,7 @@ Send media, volume and sleep key events. Do Not Disturb uses Android notificatio
 
 ### Send to Device
 
-send <id> link|text|file <value> opens a web URL, types printable ASCII via Android input, or pushes a file to Download. The menu reads the clipboard only on demand.
+send <id> link|text|file <value> opens a web URL, types printable ASCII via Android input or sends UTF-8 through stdin to the helper and pastes it (replacing the Device clipboard), or pushes a file to Download. The menu reads the clipboard only on demand.
 
 ### Grab from Device
 
