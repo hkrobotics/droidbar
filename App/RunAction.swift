@@ -209,7 +209,7 @@ enum RunAction {
                 case let .event(.notification(n)):
                     if let show, n.package == show {
                         mine += 1
-                        print("notification: \(n.macTitle) | title: \(n.title ?? "-") | text: \(n.text ?? "-")")
+                        print(oneTimeCode((n.title ?? "") + " " + (n.text ?? "")) == nil ? "no code" : "Copy code available")
                     } else {
                         others += 1
                     }

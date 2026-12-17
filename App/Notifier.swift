@@ -25,6 +25,8 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
         let center = UNUserNotificationCenter.current()
         if !registered {
             center.delegate = self
+            let copy = UNNotificationAction(identifier: "copyCode", title: "Copy code", options: [.authenticationRequired])
+            center.setNotificationCategories([UNNotificationCategory(identifier: "verification", actions: [copy], intentIdentifiers: [])])
             registered = true
         }
         return center
@@ -83,6 +85,7 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
             content.title = notification.macTitle
             if let title = notification.title { content.subtitle = title }
             if let text = notification.text { content.body = text }
+            if oneTimeCode(content.subtitle + " " + content.body) != nil { content.categoryIdentifier = "verification" }
             content.sound = .default
             content.threadIdentifier = notification.deviceID + "|" + notification.package
             content.userInfo = [Self.deviceKey: notification.deviceID, Self.packageKey: notification.package]
@@ -119,6 +122,15 @@ final class Notifier: NSObject, UNUserNotificationCenterDelegate {
 
     /// A click on a mirrored notification opens its app in an App Window.
     nonisolated func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse) async {
+        if response.actionIdentifier == "copyCode" {
+            let content = response.notification.request.content
+            guard let code = oneTimeCode(content.subtitle + " " + content.body) else { return }
+            await MainActor.run {
+                NSPasteboard.general.clearContents()
+                NSPasteboard.general.setString(code, forType: .string)
+            }
+            return
+        }
         let info = response.notification.request.content.userInfo
         guard response.actionIdentifier == UNNotificationDefaultActionIdentifier,
               let device = info[Self.deviceKey] as? String, let package = info[Self.packageKey] as? String

@@ -4,7 +4,6 @@ Ideas agreed as worth building, not yet designed. When one is taken up, its desi
 
 ## Next
 
-- [ ] **Copy one-time codes.** When a mirrored notification contains a code, the Mac notification gets a "Copy code" button.
 - [ ] **Quick Open.** A global hotkey opens a search box for the Device's apps; the chosen one opens in an App Window.
 - [ ] **Battery in the menu.** Level and charging on each Device row, and a Mac notification when it runs low.
 

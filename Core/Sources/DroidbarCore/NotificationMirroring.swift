@@ -218,3 +218,9 @@ public struct NotificationDeduplicator: Sendable {
         return true
     }
 }
+
+public func oneTimeCode(_ message: String) -> String? {
+    guard message.range(of: #"\b(code|otp|verification|passcode|pin)\b"#, options: [.regularExpression, .caseInsensitive]) != nil else { return nil }
+    let numbers = message.matches(of: /\b[0-9]{4,8}\b/)
+    return numbers.count == 1 ? String(numbers[0].output) : nil
+}

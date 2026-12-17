@@ -188,3 +188,8 @@ The app binary accepts `--dump-state`: it loads the config, resolves tools, quer
 - `watch-notifications <device id> <seconds> [--show <package>]`: turns Notification Mirroring on for the Device in the given config (for an emulator, starts the stream without a switch), reads the stream for `<seconds>` and prints what would be shown. Contents are printed only for the package named with `--show` (use `com.android.shell` with `adb shell "cmd notification post -t 'Title' tag 'Text'"`); others are only counted.
 
 `--dump-state` also includes, per Device, the effective switches, Notification Mirroring (`notifications`, and `notificationsStreaming`, always false there since it never starts streams), pinned and recent apps; the Profiles with their descriptions and icons; and open App Windows. Never notification contents.
+## Stage 6
+
+### Copy one-time codes
+
+Offer Copy code for a single 4–8 digit number with a verification hint. Re-read the banner only on an authenticated click. watch-notifications reports availability only.
