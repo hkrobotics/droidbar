@@ -17,7 +17,7 @@ public actor DeviceManager {
         public var mirrorWindowHeight: @Sendable () -> Int? = { MirrorWindow.defaultHeight() }
         /// The starting size of an App Window's virtual screen and window, in pixels.
         public var appWindowSize: @Sendable () -> AppWindow.Size? = { AppWindow.defaultSize() }
-        /// What Notification Mirroring reads: a stream of `logcat` lines, and one `dumpsys`.
+        /// Starts the long-running `logcat` stream Notification Mirroring reads (a fake in tests).
         public var lineStream: @Sendable (URL, [String]) throws -> LineStream = { try LineStream($0, arguments: $1) }
 
         public init(runner: any CommandRunning = ProcessRunner(), scanner: PortScanner = PortScanner(),
