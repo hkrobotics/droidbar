@@ -65,3 +65,5 @@ import Testing
     #expect(ScrcpyArguments.isWindowless(MediaMode.output.options))
     #expect(ScrcpyArguments.playsAudio(MediaMode.output.options))
 }
+
+@Test func lockUsesSleep() { #expect(PhoneControl.lock.details.2 == "input keyevent 223") }

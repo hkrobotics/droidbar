@@ -290,3 +290,30 @@ extension AdbParser {
         }
     }
 }
+
+public enum PhoneControl: String, CaseIterable, Sendable {
+    case play, louder, quieter, lock, priority, off
+    public var details: (String, String, String) {
+        switch self {
+        case .play: ("Play or Pause", "playpause", "input keyevent 85")
+        case .louder: ("Volume Up", "speaker.wave.3", "input keyevent 24")
+        case .quieter: ("Volume Down", "speaker.wave.1", "input keyevent 25")
+        case .lock: ("Lock Screen", "lock", "input keyevent 223")
+        case .priority: ("Do Not Disturb On", "moon.fill", "cmd notification set_dnd priority")
+        case .off: ("Do Not Disturb Off", "moon", "cmd notification set_dnd off")
+        }
+    }
+}
+
+extension DeviceManager {
+    func deviceCommand(_ id: DeviceID, _ args: [String], timeout: Duration = .seconds(10)) async -> ProcessResult {
+        guard let adb = tools.url(.adb), let serial = adbSerial(for: .device(id)) else {
+            return ProcessResult(exitCode: -1, stdout: "", stderr: "Device unavailable")
+        }
+        return await env.runner.run(adb, ["-s", serial] + args, timeout: timeout)
+    }
+
+    public func control(_ id: DeviceID, _ control: PhoneControl) async -> Bool {
+        await deviceCommand(id, ["shell", control.details.2]).succeeded
+    }
+}

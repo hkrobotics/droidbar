@@ -7,7 +7,6 @@ Ideas agreed as worth building, not yet designed. When one is taken up, its desi
 
 ## Later
 
-- [ ] **Phone controls.** Media play/pause, volume, lock screen and Do Not Disturb from the Device's menu.
 - [ ] **Send to Device.** Open the Mac's clipboard link on the Device, type the clipboard as text, or push a file.
 - [ ] **Grab from Device.** Copy the latest photo or screenshot to the Mac.
 - [ ] **Remembered windows.** Each app's App Window reopens at its last size and position; a hotkey per pinned app.

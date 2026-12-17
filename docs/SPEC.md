@@ -233,3 +233,7 @@ Open the front camera at 1280 × 720 pixels with a helper explaining OBS window 
 ### Audio hand-over
 
 When the audio owner closes, keep surviving windows intact. A tracked windowless output process serves the remaining windows that requested Audio and ends with the last one. audio-owner <id> reports current ownership in the manager.
+
+### Phone controls
+
+Send media, volume and sleep key events. Do Not Disturb uses Android notification service commands for priority or off. control <id> <play|louder|quieter|lock|priority|off> uses the same commands.

@@ -50,6 +50,8 @@ enum RunAction {
             await manager.pauseNotifications("lock", paused: false)
         case "everyday-30": await manager.toggleEveryday30(target)
         case "audio-owner": print(await manager.audioOwner(target).map(String.init) ?? "none")
+        case "control":
+            guard rest.count == 3, let control = PhoneControl(rawValue: rest[2]), await manager.control(target, control) else { return fail("Control failed") }
         case "boot-simulator": await manager.simulatorAction(target, .boot)
         case "shutdown-simulator": await manager.simulatorAction(target, .shutDown)
         case "start-emulator": await manager.startEmulator(target)

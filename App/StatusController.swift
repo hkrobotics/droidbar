@@ -224,6 +224,10 @@ final class StatusController {
             guard let device = snapshot.devices.first(where: { $0.id == id }) else { return }
             allAppsWindow.show(device)
         case let .focusAppWindow(pid): bringToFront(pid: pid)
+        case let .control(id, control):
+            Task {
+                if await !manager.control(id, control) { notifier.notify(title: control.details.0, body: "Device command failed") }
+            }
         case let .media(id, mode):
             Task {
                 guard await manager.startMedia(id, mode: mode), mode == .webcam else { return }
