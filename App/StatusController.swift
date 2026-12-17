@@ -145,6 +145,15 @@ final class StatusController {
         statusItem.button?.performClick(nil)
     }
 
+    func debugPanel(path: [Int]) { menu.debugOpen(path: path) }
+
+    func debugSavePanel(to file: String) {
+        guard let (png, frame) = menu.debugPNG() else { return }
+        try? png.write(to: URL(fileURLWithPath: file))
+        Logger.app.info("panel frame \(frame.debugDescription, privacy: .public)")
+        NSLog("panel %@ %@", file, "\(frame)")
+    }
+
     /// The "mirror most recently used Device" hotkey: mirror it, or bring its window forward.
     private func mirrorMostRecent() {
         Task { [manager] in

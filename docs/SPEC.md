@@ -267,7 +267,7 @@ Profile controls store width:height:x:y in natural pixels and locked capture rot
 
 ### The panel
 
-- The status item opens a panel in place of an `NSMenu`, drawn like the system's own menu-bar panels (Wi-Fi, Sound): glass (`NSGlassEffectView` on macOS 26 and later, the menu material before), 340 points wide, a title row with round buttons, section titles, rules between sections, a soft rounded highlight under the pointer.
+- The status item opens a panel in place of an `NSMenu`, drawn like the system's own menu-bar panels (Wi-Fi, Sound): glass (`NSGlassEffectView` on macOS 26 and later, the menu material before), 360 points wide, a title row with round buttons, section titles, rules between sections, a soft rounded highlight under the pointer.
 - The panel draws the same `MenuEntry` values `MenuBuilder` makes. What it offers is still decided and tested in the core; `App/StatusPanel.swift` and `App/PanelViews.swift` decide only how it looks and moves.
 - Rows that had a submenu open a page inside the panel instead, with a back button (also Escape and ←). Escape on the first page, a click anywhere else or a change of Space closes the panel. ⌘, and ⌘Q work while it is open.
 - First page: "Droidbar" with Add Device and Scan Network as round buttons; Devices as rows with a round badge in the status colour (green Connected, blue Mirroring, red Recording, orange needs attention, grey otherwise), the status line under the name and the battery on the right. Clicking the row does its primary action; its chevron opens the Device's page.
@@ -286,4 +286,5 @@ Profile controls store width:height:x:y in natural pixels and locked capture rot
 
 - `render-panel <out.png> [--path <row>,<row>…] [--snapshot <dump-state.json>] [--light]` draws a page of the panel into a PNG, from the live state or from a saved (and possibly edited) `--dump-state` output. The glass is replaced by a flat background.
 - `render-settings <out.png> [--page general|profiles|portReverses|commands|tools] [--profile <name>] [--light]` draws a Settings page. The sidebar does not draw in this mode.
-- `--open-panel` (with the normal app launch) opens the panel three seconds after start, as a click would.
+- `--open-panel [<folder>]` (with the normal app launch) opens the panel three seconds after start, as a click would. With a folder it then walks through a few pages and saves the live window's drawing and frame after each (`live-<n>.png`), which shows whether the page fits its window.
+- The window follows the page's measured size on the next turn of the run loop, never inside the layout pass that reported it: resizing there made AppKit resize the content view twice, leaving the page cut off at the top.

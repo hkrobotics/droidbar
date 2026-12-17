@@ -34,11 +34,19 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
     func applicationDidFinishLaunching(_ notification: Notification) {
         Logger.app.info("Droidbar starting, config at \(self.configFile.url.path, privacy: .private)")
         controller = StatusController(configFile: configFile)
-        // For checking the panel from the command line: open it as a click would.
-        if CommandLine.arguments.contains("--open-panel") {
+        // For checking the panel from the command line: open it as a click would, then walk
+        // through pages, saving the live window's drawing after each (`--open-panel <folder>`).
+        if let index = CommandLine.arguments.firstIndex(of: "--open-panel") {
+            let folder = CommandLine.arguments.dropFirst(index + 1).first
             Task {
                 try? await Task.sleep(for: .seconds(3))
                 controller?.openMenu()
+                guard let folder else { return }
+                for (step, path) in [[], [1], [], [1, 2], []].enumerated() {
+                    controller?.debugPanel(path: path)
+                    try? await Task.sleep(for: .seconds(1))
+                    controller?.debugSavePanel(to: "\(folder)/live-\(step).png")
+                }
             }
         }
     }

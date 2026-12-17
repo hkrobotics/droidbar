@@ -60,7 +60,7 @@ final class StatusPanel {
 
     private func makeWindow(on screen: NSScreen?) -> PanelWindow {
         let window = PanelWindow(contentRect: NSRect(x: 0, y: 0, width: PanelMetrics.width, height: 200),
-                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: true)
+                                 styleMask: [.borderless, .nonactivatingPanel], backing: .buffered, defer: false)
         window.isFloatingPanel = true
         window.level = .popUpMenu
         window.backgroundColor = .clear
@@ -76,41 +76,53 @@ final class StatusPanel {
         let root = PanelRootView(model: model, maxRowsHeight: max(240, available - 90)) { [weak self] item in
             self?.perform(item)
         }
+        // Measured before it is stretched: the window follows the page's own size.
         .onGeometryChange(for: CGSize.self, of: { $0.size }) { [weak self] size in
-            guard let self, let window = self.window else { return }
-            place(window, size: size)
+            // Before the rows are measured there is only the header: not a size worth showing.
+            guard size.height > 60 else { return }
+            // On the next turn of the run loop: resizing the window from inside the layout pass
+            // that reported the size makes AppKit resize the content view twice.
+            DispatchQueue.main.async {
+                guard let self, let window = self.window else { return }
+                self.place(window, size: size)
+            }
         }
+        // Pinned to the top, so the page never sits off-centre while the window catches up.
+        .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
         let hosting = NSHostingView(rootView: root)
         hosting.sizingOptions = []
         window.contentView = Self.backdrop(around: hosting)
         return window
     }
 
-    /// The system's glass where there is one (macOS 26 and later), the menu material before.
+    /// The system's glass where there is one (macOS 26 and later), the menu material before. The
+    /// page always fills it: both are pinned edge to edge, whatever size the window takes.
     private static func backdrop(around content: NSView) -> NSView {
+        let container = NSView()
+        let backdrop: NSView
         if #available(macOS 26.0, *) {
             let glass = NSGlassEffectView()
             glass.cornerRadius = PanelMetrics.cornerRadius
-            glass.contentView = content
-            return glass
+            backdrop = glass
+        } else {
+            let effect = NSVisualEffectView()
+            effect.material = .menu
+            effect.blendingMode = .behindWindow
+            effect.state = .active
+            effect.wantsLayer = true
+            effect.layer?.cornerRadius = PanelMetrics.cornerRadius
+            effect.layer?.cornerCurve = .continuous
+            effect.layer?.masksToBounds = true
+            backdrop = effect
         }
-        let effect = NSVisualEffectView()
-        effect.material = .menu
-        effect.blendingMode = .behindWindow
-        effect.state = .active
-        effect.wantsLayer = true
-        effect.layer?.cornerRadius = PanelMetrics.cornerRadius
-        effect.layer?.cornerCurve = .continuous
-        effect.layer?.masksToBounds = true
-        content.translatesAutoresizingMaskIntoConstraints = false
-        effect.addSubview(content)
-        NSLayoutConstraint.activate([
-            content.leadingAnchor.constraint(equalTo: effect.leadingAnchor),
-            content.trailingAnchor.constraint(equalTo: effect.trailingAnchor),
-            content.topAnchor.constraint(equalTo: effect.topAnchor),
-            content.bottomAnchor.constraint(equalTo: effect.bottomAnchor),
-        ])
-        return effect
+        // Frames and autoresizing, not constraints: constraints let the page's own size push the
+        // content view taller than the window, which left the page off-centre and cut off.
+        for view in [backdrop, content] {
+            view.frame = container.bounds
+            view.autoresizingMask = [.width, .height]
+            container.addSubview(view)
+        }
+        return container
     }
 
     /// Under the status item, its top edge fixed while the height follows the page, kept on screen.
@@ -123,6 +135,10 @@ final class StatusPanel {
         let top = anchor.minY - 6
         let frame = NSRect(x: x, y: top - size.height, width: size.width, height: size.height)
         if window.frame != frame { window.setFrame(frame, display: true) }
+        // The content view always matches the window, whatever AppKit made of it meanwhile.
+        if let content = window.contentView, content.frame.size != window.frame.size {
+            content.frame = NSRect(origin: .zero, size: window.frame.size)
+        }
     }
 
     /// Closes on a click anywhere else, on Escape at the root, and when the Space changes.
@@ -180,6 +196,24 @@ final class StatusPanel {
         // Dialogs and windows the action opens must not appear under the panel.
         if !action.keepsPanelOpen { close() }
         onAction?(action)
+    }
+}
+
+// MARK: Checking the live panel
+
+extension StatusPanel {
+    /// Opens a page of the open panel, as clicking its rows would (`--open-panel`).
+    func debugOpen(path: [Int]) {
+        model.path = path
+        model.clampPath()
+    }
+
+    /// The open panel's window as it is laid out now, as a PNG, with its frame. The glass does
+    /// not draw this way; the page does.
+    func debugPNG() -> (Data, NSRect)? {
+        guard let window, let view = window.contentView, let bitmap = view.bitmapImageRepForCachingDisplay(in: view.bounds) else { return nil }
+        view.cacheDisplay(in: view.bounds, to: bitmap)
+        return bitmap.representation(using: .png, properties: [:]).map { ($0, window.frame) }
     }
 }
 

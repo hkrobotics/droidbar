@@ -53,7 +53,7 @@ final class PanelModel {
 }
 
 enum PanelMetrics {
-    static let width: CGFloat = 340
+    static let width: CGFloat = 360
     static let inset: CGFloat = 14
     static let rowInset: CGFloat = 6
     static let cornerRadius: CGFloat = 16
@@ -118,18 +118,34 @@ private struct SmallIcon: View {
     }
 }
 
-/// A row's short right-hand text. A battery level's charging mark is drawn as a symbol.
+/// A row's short right-hand text. A battery level ("82%", "82% ⚡") gets the system's battery
+/// symbol beside it, with the bolt inside while charging.
 private struct DetailText: View {
     let text: String
 
     init(_ text: String) { self.text = text }
 
-    var body: some View {
-        HStack(spacing: 3) {
-            Text(text.replacingOccurrences(of: " ⚡", with: ""))
-            if text.hasSuffix("⚡") { Image(systemName: "bolt.fill").font(.system(size: 9)) }
+    private var label: String { text.replacingOccurrences(of: " ⚡", with: "") }
+
+    /// The battery symbol for a level, or nil when the text is not one.
+    private var battery: String? {
+        guard label.hasSuffix("%"), let level = Int(label.dropLast()) else { return nil }
+        if text.hasSuffix("⚡") { return "battery.100percent.bolt" }
+        switch level {
+        case ..<13: return "battery.0percent"
+        case ..<38: return "battery.25percent"
+        case ..<63: return "battery.50percent"
+        case ..<88: return "battery.75percent"
+        default: return "battery.100percent"
         }
-        .font(.system(size: 12)).foregroundStyle(.secondary).lineLimit(1)
+    }
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(label).font(.system(size: 12))
+            if let battery { Image(systemName: battery).font(.system(size: 14)).symbolRenderingMode(.hierarchical) }
+        }
+        .foregroundStyle(.secondary).lineLimit(1)
     }
 }
 
