@@ -493,11 +493,14 @@ extension MenuAction {
         }
     }
 
-    /// The panel stays open after these: a setting the user may want to see change, or a control
-    /// pressed several times (volume).
+    /// The panel stays open after these: a setting the user may want to see change, or a command
+    /// that acts on the Device at once and may be pressed again (volume, dark mode). It closes
+    /// after anything that opens a window or dialog, starts or stops something, or leaves a result
+    /// elsewhere (the clipboard, a file).
     var keepsPanelOpen: Bool {
         switch self {
         case .setDefaultProfile, .setMaxSize, .control, .cameraZoom: true
+        case let .developer(_, kind): ["dark", "clean", "restore"].contains(kind)
         default: isSwitch
         }
     }
