@@ -1,5 +1,5 @@
 <p align="center">
-  <img src="docs/images/banner.png" alt="Droidbar: your Android devices, one click from the Mac menu bar" width="100%">
+  <img src="docs/images/banner.png" alt="Droidbar. Every Android device. One click away. Connect, mirror and control from the Mac menu bar." width="100%">
 </p>
 
 <p align="center">
@@ -19,7 +19,7 @@ brew install --cask hkrobotics/tap/droidbar
 ```
 
 <p align="center">
-  <img src="docs/images/panel.png" alt="The Droidbar panel: the list of Devices, a Device's page, and the light appearance" width="100%">
+  <img src="docs/images/features.png" alt="Droidbar features: one-click mirroring, 44 MB of memory while idle, use the Device as a speaker, camera or keyboard and mouse, wireless reconnection, App Windows, notifications, developer tools, and a 2.9 MB download" width="100%">
 </p>
 
 ## What it does
@@ -57,10 +57,6 @@ brew install --cask hkrobotics/tap/droidbar
 - Android emulators and iOS simulators: boot, cold boot, shut down, wipe.
 
 ## Light on your Mac
-
-<p align="center">
-  <img src="docs/images/performance.png" alt="44 MB memory while idle, 0.0% CPU while idle, 5.7 MB installed, 2.9 MB download" width="100%">
-</p>
 
 Droidbar is a native AppKit and SwiftUI app, with no Electron and no background helper of its own.
 
