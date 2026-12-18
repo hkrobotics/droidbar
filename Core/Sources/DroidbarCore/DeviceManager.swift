@@ -16,7 +16,7 @@ public actor DeviceManager {
         /// The starting height of a Mirroring window, in pixels.
         public var mirrorWindowHeight: @Sendable () -> Int? = { MirrorWindow.defaultHeight() }
         /// The starting size of an App Window's virtual screen and window, in pixels.
-        public var appWindowSize: @Sendable () -> AppWindow.Size? = { AppWindow.defaultSize() }
+        public var appWindowSize: @Sendable (_ shape: AppWindow.Size) -> AppWindow.Size? = { AppWindow.defaultSize(shape: $0) }
         /// The icon helper (`droidbar-icons.dex`) and where icons are kept. Nil: no app icons.
         public var iconHelper: URL?
         public var iconCache: AppIconCache?

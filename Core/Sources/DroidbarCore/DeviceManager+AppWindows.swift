@@ -109,7 +109,13 @@ extension DeviceManager {
             await loadAppIcons(id, packages: [package] + listed)
         }
         let switches = appWindowSwitches(id)
-        let args = AppWindow.arguments(package: package, title: title, adbSerial: serial, size: env.appWindowSize(),
+        // An app opens phone-shaped, the size of a Mirroring window; a Desktop opens desktop-shaped.
+        var shape = AppWindow.desktopShape
+        if package != nil {
+            let wm = await env.runner.run(adb, ["-s", serial, "shell", "wm", "size"], timeout: .seconds(3))
+            shape = AppWindow.screenShape(wmSize: wm.stdout) ?? AppWindow.phoneShape
+        }
+        let args = AppWindow.arguments(package: package, title: title, adbSerial: serial, size: env.appWindowSize(shape),
                                        dpi: config.appWindowDPI ?? AppWindow.defaultDPI, switches: switches)
             + AppWindow.placement(id, package: package)
         do {

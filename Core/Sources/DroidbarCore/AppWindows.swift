@@ -139,29 +139,48 @@ public enum AppWindow {
         }
     }
 
-    /// Desktop-shaped: 80% of the display's height, 16:10, at most 90% of its width, in pixels
-    /// (scrcpy sizes windows in pixels; the virtual screen starts at the window's size). Both sides
-    /// are rounded down to a multiple of 8, which video encoders want.
-    public static func size(displayPixelWidth: Int, displayPixelHeight: Int) -> Size? {
-        guard displayPixelWidth > 0, displayPixelHeight > 0 else { return nil }
+    /// The shape of a Desktop's window; an app's window takes the Device's own screen shape.
+    public static let desktopShape = Size(width: 16, height: 10)
+    /// The shape of an app's window when the Device does not report its screen size.
+    public static let phoneShape = Size(width: 9, height: 20)
+
+    /// 80% of the display's height (as tall as a Mirroring window) in the given shape, at most 90%
+    /// of the display's width, in pixels (scrcpy sizes windows in pixels; the virtual screen starts
+    /// at the window's size). Both sides are rounded down to a multiple of 8, which video encoders
+    /// want.
+    public static func size(displayPixelWidth: Int, displayPixelHeight: Int, shape: Size = desktopShape) -> Size? {
+        guard displayPixelWidth > 0, displayPixelHeight > 0, shape.width > 0, shape.height > 0 else { return nil }
+        let ratio = Double(shape.width) / Double(shape.height)
         var height = Double(displayPixelHeight) * 0.8
-        var width = height * 16 / 10
+        var width = height * ratio
         let maxWidth = Double(displayPixelWidth) * 0.9
         if width > maxWidth {
             width = maxWidth
-            height = width * 10 / 16
+            height = width / ratio
         }
         func down8(_ v: Double) -> Int { max(8, Int(v) / 8 * 8) }
         return Size(width: down8(width), height: down8(height))
     }
 
-    /// The main display's App Window size.
-    public static func defaultSize() -> Size? {
+    /// The main display's App Window size for a shape.
+    public static func defaultSize(shape: Size = desktopShape) -> Size? {
         let display = CGMainDisplayID()
         let mode = CGDisplayCopyDisplayMode(display)
         let bounds = CGDisplayBounds(display)
         return size(displayPixelWidth: mode?.pixelWidth ?? Int(bounds.width),
-                    displayPixelHeight: mode?.pixelHeight ?? Int(bounds.height))
+                    displayPixelHeight: mode?.pixelHeight ?? Int(bounds.height), shape: shape)
+    }
+
+    /// The Device's screen shape from `adb shell wm size` ("Physical size: 1080x2400", with an
+    /// "Override size" line after it when one is set, which wins).
+    public static func screenShape(wmSize output: String) -> Size? {
+        var found: Size?
+        for line in output.split(whereSeparator: \.isNewline) {
+            guard let value = line.split(separator: ":").last?.trimmingCharacters(in: .whitespaces) else { continue }
+            let sides = value.split(separator: "x").compactMap { Int($0) }
+            if sides.count == 2, sides[0] > 0, sides[1] > 0 { found = Size(width: sides[0], height: sides[1]) }
+        }
+        return found
     }
 
     /// The window title: "<App> · <Device>", or "Desktop · <Device>" for a Desktop.
@@ -210,7 +229,7 @@ public enum OtgMode {
 }
 
 extension AppWindow {
-    public static func preferenceKey(_ id: DeviceID, _ package: String) -> String { "appWindow|" + id + "|" + package }
+    public static func preferenceKey(_ id: DeviceID, _ package: String) -> String { "appWindowFrame|" + id + "|" + package }
 
     public static func placement(_ id: DeviceID, package: String?) -> [String] {
         guard let package, let frame = UserDefaults.standard.array(forKey: preferenceKey(id, package)) as? [Int],

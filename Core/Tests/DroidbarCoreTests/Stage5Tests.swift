@@ -553,6 +553,16 @@ struct AppWindowTests {
         #expect(AppWindow.size(displayPixelWidth: 0, displayPixelHeight: 0) == nil)
     }
 
+    @Test func `an app's window takes the Device's screen shape at a Mirroring window's height`() {
+        let phone = AppWindow.screenShape(wmSize: "Physical size: 1080x2400\n")
+        #expect(phone == .init(width: 1080, height: 2400))
+        #expect(AppWindow.size(displayPixelWidth: 2880, displayPixelHeight: 1800, shape: phone!) == .init(width: 648, height: 1440))
+        // An override wins; a TV stays landscape; nonsense gives nil.
+        #expect(AppWindow.screenShape(wmSize: "Physical size: 1080x2400\nOverride size: 720x1600\n") == .init(width: 720, height: 1600))
+        #expect(AppWindow.size(displayPixelWidth: 2880, displayPixelHeight: 1800, shape: .init(width: 1920, height: 1080)) == .init(width: 2560, height: 1440))
+        #expect(AppWindow.screenShape(wmSize: "error: closed") == nil)
+    }
+
     @Test func `arguments for an app and for a Desktop`() {
         let size = AppWindow.Size(width: 2304, height: 1440)
         let title = AppWindow.title(appName: "Calculator", deviceName: "Desk Phone")
