@@ -111,7 +111,9 @@ final class StatusController {
         case let .recordingFinished(path, saved, cleanExit, name):
             if saved {
                 NSWorkspace.shared.activateFileViewerSelecting([URL(fileURLWithPath: path)])
-                if !cleanExit {
+                if cleanExit {
+                    notifier.notify(title: "Recording of \(name) saved", body: (path as NSString).lastPathComponent)
+                } else {
                     notifier.notify(title: "Recording \(name) ended with an error", body: "\((path as NSString).lastPathComponent) may be incomplete.")
                 }
             } else {
@@ -258,6 +260,13 @@ final class StatusController {
                     notifier.notify(title: "Send to Device failed", body: "Check the connection and input. For text, focus an editable field that allows typing or pasting.")
                     return
                 }
+                // What was sent is never shown: it came from the clipboard.
+                let name = deviceName(id)
+                switch kind {
+                case "link": notifier.notify(title: "Link opened on \(name)", body: "From this Mac's clipboard.")
+                case "text": notifier.notify(title: "Text typed on \(name)", body: "From this Mac's clipboard.")
+                default: notifier.notify(title: "File sent to \(name)", body: ((value as NSString).lastPathComponent) + " is in its Download folder.")
+                }
             }
         case let .grab(id, kind):
             Task {
@@ -267,6 +276,8 @@ final class StatusController {
                 }
                 NSPasteboard.general.clearContents()
                 NSPasteboard.general.writeObjects([image])
+                notifier.notify(title: kind == "photo" ? "Latest photo copied" : "Latest screenshot copied",
+                                body: "From \(deviceName(id)), on this Mac's clipboard.")
             }
         case let .developer(id, kind):
             if ["log", "clear", "uninstall"].contains(kind) {
@@ -332,8 +343,19 @@ final class StatusController {
                 return
             }
             let succeeded = kind == "log" ? false : await manager.developer(id, kind: kind, value: value)
-            if !succeeded {
+            guard succeeded else {
                 notifier.notify(title: "Developer command failed", body: kind == "clean" ? "Allow demo mode in Developer options first." : "Check the Device and app.")
+                return
+            }
+            let name = deviceName(id)
+            switch kind {
+            case "link": notifier.notify(title: "Deep link opened on \(name)", body: value)
+            case "dark": notifier.notify(title: "Dark mode toggled on \(name)", body: "")
+            case "clean": notifier.notify(title: "Status bar cleaned on \(name)", body: "Restore Status Bar puts it back.")
+            case "restore": notifier.notify(title: "Status bar restored on \(name)", body: "")
+            case "clear": notifier.notify(title: "App data cleared on \(name)", body: value)
+            case "uninstall": notifier.notify(title: "App uninstalled from \(name)", body: value)
+            default: break
             }
         }
     }
@@ -347,6 +369,10 @@ final class StatusController {
         }
     }
 
+    private func deviceName(_ id: DeviceID) -> String {
+        snapshot.devices.first { $0.id == id }?.name ?? "the Device"
+    }
+
     // MARK: Stage 3 actions
 
     private func screenshot(_ target: AndroidTarget) {
@@ -357,6 +383,7 @@ final class StatusController {
                 pasteboard.clearContents()
                 pasteboard.setData(png, forType: .png)
                 flashSuccess()
+                notifier.notify(title: "Screenshot copied", body: "On this Mac's clipboard. Paste it anywhere.")
             case let .failure(error):
                 notifier.notify(title: "Screenshot failed", body: error.description)
             }
@@ -395,6 +422,7 @@ final class StatusController {
                 let outcome = await manager.installAPK(at: apk, on: target)
                 if outcome.succeeded {
                     flashSuccess()
+                    notifier.notify(title: "Installed on \(outcome.targetName)", body: outcome.apkName)
                 } else {
                     notifier.notify(title: "Installing \(outcome.apkName) on \(outcome.targetName) failed", body: outcome.detail)
                 }

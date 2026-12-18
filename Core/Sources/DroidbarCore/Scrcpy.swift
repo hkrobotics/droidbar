@@ -203,7 +203,8 @@ public enum MediaMode: String, Sendable, CaseIterable {
         if ![Self.listen, .output, .mic].contains(self) {
             var args = ["--video-source=camera", "--no-audio", "--camera-facing=" + (self == .front || self == .webcam ? "front" : "back")]
             if self == .webcam {
-                args += ["--camera-ar=16:9", "--window-width=1280", "--window-height=720", "--window-borderless"]
+                // A normal title bar, so the window can be minimised or moved out of the way.
+                args += ["--camera-ar=16:9", "--window-width=1280", "--window-height=720"]
             }
             if self == .torch { args.append("--camera-torch") }
             // Keep the legacy --mode zoom shortcut at 2×.

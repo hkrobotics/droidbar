@@ -289,3 +289,8 @@ Profile controls store width:height:x:y in natural pixels and locked capture rot
 - `--open-panel [<folder>]` (with the normal app launch) opens the panel three seconds after start, as a click would. With a folder it then walks through a few pages and saves the live page's drawing, its frame and the menu window's frame after each (`live-<n>.png`), which shows whether the menu follows the page. `--open-settings` opens Settings, selects the sidebar's third row, presses the toolbar's sidebar button, and logs the frames, the page shown before and after, and whether the sidebar is shut. The toolbar holds the system's sidebar button, so a sidebar dragged shut can be brought back.
 - The page's view follows its measured size on the next turn of the run loop (in the common modes, which run while a menu is open), never inside the layout pass that reported it. The menu is opened by hotkey from the run loop too, not from a task or main-queue block: the click returns only when the menu closes and would hold up everything queued behind it.
 - The Settings window has a minimum size (760 × 520) and its own saved-frame name, so a frame saved by an earlier, narrower window cannot cut it off.
+
+### Confirmations (0.4.7)
+
+- An action whose result is not visible on the Mac confirms itself with a notification when it succeeds: Open Clipboard Link, Type Clipboard Text, Send File, Copy Latest Photo and Screenshot, Screenshot, a saved recording, an installed APK, and the Developer Tools commands. What came from the clipboard is never put in the notification. Switches, Phone Controls and Connect do not notify: the panel or the Device shows them.
+- The "Use as Webcam" camera window has a normal title bar, so it can be minimised or moved.
