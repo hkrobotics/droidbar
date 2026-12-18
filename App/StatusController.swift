@@ -151,7 +151,7 @@ final class StatusController {
 
     func debugSettings() {
         settingsWindow.show(tools: [])
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [settingsWindow] in NSLog("settings %@", settingsWindow.debugFrames()) }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1) { [settingsWindow] in NSLog("settings %@", settingsWindow.debugClickSidebar()) }
     }
 
     /// The "mirror most recently used Device" hotkey: mirror it, or bring its window forward.

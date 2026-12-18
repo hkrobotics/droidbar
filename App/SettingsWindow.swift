@@ -165,9 +165,29 @@ final class SettingsWindowController {
     /// The smallest the window may be: the sidebar and a page side by side without clipping.
     static let minimumSize = NSSize(width: 760, height: 520)
 
-    func debugFrames() -> String {
+    /// For `--open-settings`: clicks the sidebar's third row as the mouse would, and reports the
+    /// window's frames and the page shown before and after.
+    func debugClickSidebar() -> String {
         guard let window, let view = window.contentView else { return "no window" }
-        return "window \(window.frame) content \(view.frame) min \(window.contentMinSize)"
+        func table(in view: NSView) -> NSTableView? {
+            if let table = view as? NSTableView { return table }
+            for child in view.subviews { if let found = table(in: child) { return found } }
+            return nil
+        }
+        let before = model.page
+        var clicked = "no sidebar table"
+        if let table = table(in: view), table.numberOfRows > 2 {
+            let row = table.rect(ofRow: 2)
+            let point = table.convert(NSPoint(x: row.midX, y: row.midY), to: nil)
+            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
+                if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
+                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
+                    window.sendEvent(event)
+                }
+            }
+            clicked = "rows \(table.numberOfRows) selected \(table.selectedRow)"
+        }
+        return "window \(window.frame) content \(view.frame) page \(before) then \(model.page), \(clicked)"
     }
 
     private func makeWindow() -> NSWindow {
@@ -280,15 +300,9 @@ struct SettingsView: View {
 
     var body: some View {
         NavigationSplitView {
-            List(selection: Binding<SettingsPage?>(get: { model.page }, set: { model.page = $0 ?? .general })) {
-                ForEach(SettingsPage.allCases) { page in
-                    Label {
-                        Text(page.title)
-                    } icon: {
-                        IconTile(symbol: page.symbol, color: page.color, side: 20)
-                    }
-                    .tag(Optional(page))
-                }
+            // The row's tag is the page itself: the selection's type without its optional.
+            List(SettingsPage.allCases, selection: Binding<SettingsPage?>(get: { model.page }, set: { model.page = $0 ?? model.page })) { page in
+                Label(page.title, systemImage: page.symbol).tag(page)
             }
             .navigationSplitViewColumnWidth(min: 190, ideal: 200, max: 230)
         } detail: {
