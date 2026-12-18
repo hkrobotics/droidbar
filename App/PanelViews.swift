@@ -493,14 +493,18 @@ extension MenuAction {
         }
     }
 
-    /// The panel stays open after these: a setting the user may want to see change, or a command
-    /// that acts on the Device at once and may be pressed again (volume, dark mode). It closes
-    /// after anything that opens a window or dialog, starts or stops something, or leaves a result
-    /// elsewhere (the clipboard, a file).
+    /// The panel stays open after an action whose whole effect is on the Device or in the panel
+    /// itself: a setting, a command that acts at once and may be pressed again (volume, dark
+    /// mode), or a change the panel then shows (connecting, a scan's results, a removed port).
+    ///
+    /// It closes after anything that puts something on the Mac's screen (a window, a dialog, a
+    /// file chooser), starts or stops Mirroring or a recording, or leaves its result elsewhere
+    /// (the clipboard, a file), and after Custom Commands, which may do any of these.
     var keepsPanelOpen: Bool {
         switch self {
-        case .setDefaultProfile, .setMaxSize, .control, .cameraZoom: true
+        case .setDefaultProfile, .setMaxSize, .control, .cameraZoom, .connect, .disconnect, .scanNetwork, .removePortReverse: true
         case let .developer(_, kind): ["dark", "clean", "restore"].contains(kind)
+        case let .send(_, kind): ["link", "text"].contains(kind)
         default: isSwitch
         }
     }
