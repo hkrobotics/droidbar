@@ -74,9 +74,23 @@ final class SettingsModel {
     }
 }
 
+/// The Settings toolbar: only the system's sidebar button, kept over the sidebar.
+private final class SidebarToolbar: NSObject, NSToolbarDelegate {
+    private let items: [NSToolbarItem.Identifier] = [.toggleSidebar, .sidebarTrackingSeparator]
+
+    func toolbarDefaultItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { items }
+    func toolbarAllowedItemIdentifiers(_ toolbar: NSToolbar) -> [NSToolbarItem.Identifier] { items }
+
+    func toolbar(_ toolbar: NSToolbar, itemForItemIdentifier itemIdentifier: NSToolbarItem.Identifier,
+                 willBeInsertedIntoToolbar flag: Bool) -> NSToolbarItem? {
+        NSToolbarItem(itemIdentifier: itemIdentifier)
+    }
+}
+
 /// Owns the Settings window: created on first use, hidden (not released) when closed, reused after.
 final class SettingsWindowController {
     private var window: NSWindow?
+    private let toolbarItems = SidebarToolbar()
     let model = SettingsModel()
     let manager: DeviceManager
 
@@ -91,6 +105,12 @@ final class SettingsWindowController {
         let window = window ?? makeWindow()
         NSApp.activate()
         window.makeKeyAndOrderFront(nil)
+    }
+
+    private static func splitView(in view: NSView) -> NSSplitView? {
+        if let split = view as? NSSplitView { return split }
+        for child in view.subviews { if let found = splitView(in: child) { return found } }
+        return nil
     }
 
     /// Keeps the resolved tool paths current while the window is open.
@@ -177,17 +197,18 @@ final class SettingsWindowController {
         let before = model.page
         var clicked = "no sidebar table"
         if let table = table(in: view), table.numberOfRows > 2 {
-            let row = table.rect(ofRow: 2)
-            let point = table.convert(NSPoint(x: row.midX, y: row.midY), to: nil)
-            for type in [NSEvent.EventType.leftMouseDown, .leftMouseUp] {
-                if let event = NSEvent.mouseEvent(with: type, location: point, modifierFlags: [], timestamp: ProcessInfo.processInfo.systemUptime,
-                                                  windowNumber: window.windowNumber, context: nil, eventNumber: 0, clickCount: 1, pressure: 1) {
-                    window.sendEvent(event)
-                }
-            }
+            // Selecting tells the list's delegate exactly as a click does, without depending on the real mouse.
+            table.selectRowIndexes([2], byExtendingSelection: false)
             clicked = "rows \(table.numberOfRows) selected \(table.selectedRow)"
         }
-        return "window \(window.frame) content \(view.frame) page \(before) then \(model.page), \(clicked)"
+        // Press the toolbar's sidebar button twice, as a click would: shut, then open again.
+        var sidebar = "no sidebar button: toolbar \(String(describing: window.toolbar?.identifier)) items \(window.toolbar?.items.map(\.itemIdentifier.rawValue) ?? [])"
+        if let split = Self.splitView(in: view), let first = split.arrangedSubviews.first,
+           let button = window.toolbar?.items.first(where: { $0.itemIdentifier == .toggleSidebar }) {
+            sidebar = "sidebar collapsed \(split.isSubviewCollapsed(first)) width \(first.frame.width), pressing its button"
+            NSApp.sendAction(button.action ?? #selector(NSSplitViewController.toggleSidebar(_:)), to: button.target, from: button)
+        }
+        return "window \(window.frame) content \(view.frame) page \(before) then \(model.page), \(clicked), sidebar \(sidebar)"
     }
 
     private func makeWindow() -> NSWindow {
@@ -195,6 +216,11 @@ final class SettingsWindowController {
         let window = NSWindow(contentViewController: hosting)
         window.title = "Droidbar Settings"
         window.styleMask = [.titled, .closable, .miniaturizable, .resizable, .fullSizeContentView]
+        // The system's own show/hide button for the sidebar, so a sidebar dragged shut comes back.
+        let toolbar = NSToolbar(identifier: "DroidbarSettings")
+        toolbar.delegate = toolbarItems
+        toolbar.displayMode = .iconOnly
+        window.toolbar = toolbar
         window.toolbarStyle = .unified
         window.contentMinSize = Self.minimumSize
         window.setContentSize(NSSize(width: 800, height: 580))
@@ -302,9 +328,14 @@ struct SettingsView: View {
         NavigationSplitView {
             // The row's tag is the page itself: the selection's type without its optional.
             List(SettingsPage.allCases, selection: Binding<SettingsPage?>(get: { model.page }, set: { model.page = $0 ?? model.page })) { page in
-                Label(page.title, systemImage: page.symbol).tag(page)
+                Label {
+                    Text(page.title)
+                } icon: {
+                    IconTile(symbol: page.symbol, color: page.color, side: 20)
+                }
+                .tag(page)
             }
-            .navigationSplitViewColumnWidth(min: 190, ideal: 200, max: 230)
+            .navigationSplitViewColumnWidth(min: 200, ideal: 210, max: 260)
         } detail: {
             VStack(spacing: 0) {
                 notices
@@ -319,7 +350,6 @@ struct SettingsView: View {
             .frame(maxWidth: .infinity, maxHeight: .infinity, alignment: .top)
             .navigationTitle(model.page == .profiles && model.editingProfile ? model.profileName : model.page.title)
         }
-        .toolbar(removing: .sidebarToggle)
         .frame(minWidth: SettingsWindowController.minimumSize.width, minHeight: SettingsWindowController.minimumSize.height)
     }
 
