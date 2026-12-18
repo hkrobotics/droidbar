@@ -563,6 +563,16 @@ struct AppWindowTests {
         #expect(AppWindow.screenShape(wmSize: "error: closed") == nil)
     }
 
+    @Test func `an app's screen is the Device's own size and density, in a window of a given height`() {
+        let both = "Physical size: 1080x2400\nPhysical density: 440\nOverride density: 400\n"
+        #expect(AppWindow.screenShape(wmSize: both) == .init(width: 1080, height: 2400))
+        #expect(AppWindow.screenDensity(wmDensity: both) == 400)
+        #expect(AppWindow.screenDensity(wmDensity: "error: closed") == nil)
+        let args = AppWindow.arguments(package: "a.b", title: "T", adbSerial: "S", size: .init(width: 1080, height: 2400), dpi: 440,
+                                       flexible: false, windowHeight: 1768)
+        #expect(args == ["--new-display=1080x2400/440", "--window-height=1768", "--start-app=a.b", "--no-audio", "--window-title=T", "--serial=S"])
+    }
+
     @Test func `arguments for an app and for a Desktop`() {
         let size = AppWindow.Size(width: 2304, height: 1440)
         let title = AppWindow.title(appName: "Calculator", deviceName: "Desk Phone")

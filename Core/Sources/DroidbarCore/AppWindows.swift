@@ -175,7 +175,7 @@ public enum AppWindow {
     /// "Override size" line after it when one is set, which wins).
     public static func screenShape(wmSize output: String) -> Size? {
         var found: Size?
-        for line in output.split(whereSeparator: \.isNewline) {
+        for line in output.split(whereSeparator: \.isNewline) where line.contains("size") {
             guard let value = line.split(separator: ":").last?.trimmingCharacters(in: .whitespaces) else { continue }
             let sides = value.split(separator: "x").compactMap { Int($0) }
             if sides.count == 2, sides[0] > 0, sides[1] > 0 { found = Size(width: sides[0], height: sides[1]) }
@@ -202,19 +202,40 @@ public enum AppWindow {
         }
     }
 
-    /// `--new-display=<W>x<H>/<dpi> --flex-display [--start-app=<package>] [--no-audio]
-    /// [--always-on-top] [--stay-awake] --window-title=<App> · <Device> --serial=<adb serial>`.
-    /// No package opens a Desktop.
+    /// `--new-display=<W>x<H>/<dpi> [--flex-display] [--window-height=<pixels>] [--start-app=<package>]
+    /// [--no-audio] [--always-on-top] [--stay-awake] --window-title=<App> · <Device>
+    /// --serial=<adb serial>`. No package opens a Desktop.
+    ///
+    /// `flexible` makes the virtual screen follow the window as it is resized. Without it the
+    /// screen keeps its size and the window scales the picture, opening `windowHeight` tall
+    /// (scrcpy refuses a window size together with `--flex-display`).
     public static func arguments(package: String?, title: String, adbSerial: String, size: Size?, dpi: Int,
-                                 switches: Switches = Switches()) -> [String] {
+                                 switches: Switches = Switches(), flexible: Bool = true, windowHeight: Int? = nil) -> [String] {
         let display = size.map { "--new-display=\($0.width)x\($0.height)/\(dpi)" } ?? "--new-display=/\(dpi)"
-        var args = [display, "--flex-display"]
+        var args = [display]
+        if flexible {
+            args.append("--flex-display")
+        } else if let windowHeight {
+            args.append("--window-height=\(windowHeight)")
+        }
         if let package { args.append("--start-app=\(package)") }
         if !switches.audio { args.append("--no-audio") }
         if switches.alwaysOnTop { args.append("--always-on-top") }
         if switches.stayAwake { args.append("--stay-awake") }
         args += ["--window-title=\(title)", "--serial=\(adbSerial)"]
         return args
+    }
+
+    /// The Device's screen density from `adb shell wm density` ("Physical density: 440", with an
+    /// "Override density" line after it when one is set, which wins).
+    public static func screenDensity(wmDensity output: String) -> Int? {
+        var found: Int?
+        for line in output.split(whereSeparator: \.isNewline) where line.contains("density") {
+            if let value = line.split(separator: ":").last.flatMap({ Int($0.trimmingCharacters(in: .whitespaces)) }), value > 0 {
+                found = value
+            }
+        }
+        return found
     }
 }
 

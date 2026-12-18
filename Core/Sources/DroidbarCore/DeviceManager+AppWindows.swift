@@ -109,15 +109,22 @@ extension DeviceManager {
             await loadAppIcons(id, packages: [package] + listed)
         }
         let switches = appWindowSwitches(id)
-        // An app opens phone-shaped, the size of a Mirroring window; a Desktop opens desktop-shaped.
-        var shape = AppWindow.desktopShape
-        if package != nil {
-            let wm = await env.runner.run(adb, ["-s", serial, "shell", "wm", "size"], timeout: .seconds(3))
-            shape = AppWindow.screenShape(wmSize: wm.stdout) ?? AppWindow.phoneShape
-        }
-        let args = AppWindow.arguments(package: package, title: title, adbSerial: serial, size: env.appWindowSize(shape),
+        // A Desktop is a desktop-shaped screen that follows its window. An app gets a screen of
+        // exactly the Device's own size and density, in a window as tall as a Mirroring window:
+        // some apps (MIUI's Settings) lay out for the Device's density whatever the virtual
+        // screen says, and look right only at the Device's own size.
+        var args: [String]
+        let phone = package == nil ? nil : await deviceScreen(adb: adb, serial: serial)
+        if let phone {
+            let placement = AppWindow.placement(id, package: package)
+            args = AppWindow.arguments(package: package, title: title, adbSerial: serial, size: phone.size,
+                                       dpi: config.appWindowDPI ?? phone.density, switches: switches, flexible: false,
+                                       windowHeight: placement.isEmpty ? env.mirrorWindowHeight() : nil) + placement
+        } else {
+            let shape = package == nil ? AppWindow.desktopShape : AppWindow.phoneShape
+            args = AppWindow.arguments(package: package, title: title, adbSerial: serial, size: env.appWindowSize(shape),
                                        dpi: config.appWindowDPI ?? AppWindow.defaultDPI, switches: switches)
-            + AppWindow.placement(id, package: package)
+        }
         do {
             let pid = try spawnScrcpy(scrcpy, adb: adb, arguments: args, logFile: logFile,
                                       icon: package.flatMap { cachedIcon(id, package: $0) })
@@ -271,5 +278,15 @@ extension DeviceManager {
 
     private func audioEnded(_ id: DeviceID, pid: Int32) {
         if audioHelpers[id] == pid { audioHelpers[id] = nil }
+    }
+}
+
+extension DeviceManager {
+    /// The Device's own screen size and density, asked in one command.
+    func deviceScreen(adb: URL, serial: String) async -> (size: AppWindow.Size, density: Int)? {
+        let result = await env.runner.run(adb, ["-s", serial, "shell", "wm size; wm density"], timeout: .seconds(3))
+        guard let size = AppWindow.screenShape(wmSize: result.stdout),
+              let density = AppWindow.screenDensity(wmDensity: result.stdout) else { return nil }
+        return (size, density)
     }
 }
